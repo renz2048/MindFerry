@@ -15,7 +15,8 @@ class ReleaseTests(unittest.TestCase):
         def sign_fixture(file):
             config = json.loads((release.ROOT / "src-tauri/tauri.conf.json").read_text())
             key = base64.b64decode(config["plugins"]["updater"]["pubkey"]).splitlines()[1]
-            return base64.b64encode(b"test\n" + key + b"\nfixture\nfixture\n").decode()
+            return base64.b64encode(b"test\n" + key + b"\nfixture\tversion:" +
+                                    release.version().encode() + b"\nfixture\n").decode()
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

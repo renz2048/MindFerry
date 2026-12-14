@@ -16,7 +16,9 @@ export function Settings({ blocked, onInstall }) {
   const installing = state.phase === 'installing'
   const locked = !['idle', 'available', 'error'].includes(state.phase)
   useEffect(() => {
-    const timer = setTimeout(() => control.run('auto'), 4000)
+    const timer = setTimeout(() => {
+      if (!dialog.current?.open) control.run('auto')
+    }, 4000)
     return () => clearTimeout(timer)
   }, [control])
   useEffect(() => { onInstall(installing) }, [installing, onInstall])

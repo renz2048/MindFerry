@@ -43,6 +43,17 @@ test('disabling while a download is pending discards it', async () => {
   assert.deepEqual(calls.at(-1), ['finish_update', { install: false }])
 })
 
+test('automatic check cannot take over a pending manual decision', async () => {
+  const { calls, control } = fixture()
+  await control.run('manual')
+  control.toggle(false)
+  control.toggle(true)
+  await control.run('auto')
+  assert.equal(control.snapshot().phase, 'available')
+  assert.match(control.snapshot().message, /1\.2\.3/)
+  assert.deepEqual(calls, [['check_update', undefined]])
+})
+
 test('failed verification never installs', async () => {
   const { calls, control } = fixture('true', command => {
     if (command === 'download_update') throw Error('invalid signature')

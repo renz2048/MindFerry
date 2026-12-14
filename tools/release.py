@@ -9,7 +9,6 @@ import platform
 import re
 import shutil
 import subprocess
-import sys
 import tomllib
 from datetime import datetime, timezone
 
@@ -101,6 +100,8 @@ def manifest(folder, repository, signer=sign):
         raw = base64.b64decode(signature).splitlines()
         if len(raw) != 4 or base64.b64decode(raw[1])[2:10] != key[2:10]:
             raise ValueError(f"Signature does not match embedded public key: {file.name}")
+        if f"version:{ver}".encode() not in raw[2].split(b"\t"):
+            raise ValueError(f"Signature not bound to {ver}: {file.name}")
         target = f"{os_name}-{arch}"
         record = dict(signature=signature,
                       url=f"https://github.com/{repository}/releases/download/v{ver}/{file.name}")

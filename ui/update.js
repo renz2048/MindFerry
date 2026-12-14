@@ -16,7 +16,8 @@ export function updateController(storage, invoke, notify, canInstall) {
     try { storage.setItem(key, String(value)) }
     catch { set({ message: '无法保存设置，请检查本机存储。' }); return }
     revision++
-    set({ enabled: value, message: '' })
+    const keep = ['available', 'installed', 'downloading'].includes(state.phase)
+    set({ enabled: value, message: keep ? state.message : '' })
   }
   async function install(version, valid) {
     set({ phase: 'downloading', message: '正在下载并验证 v' + version + '…' })
@@ -32,7 +33,8 @@ export function updateController(storage, invoke, notify, canInstall) {
   }
   async function run(mode) {
     const automatic = mode === 'auto'
-    if ((automatic && !state.enabled) || !['idle', 'available', 'error'].includes(state.phase)) return
+    if ((automatic && (!state.enabled || state.phase !== 'idle')) ||
+        !['idle', 'available', 'error'].includes(state.phase)) return
     const start = revision
     const valid = () => !automatic || (state.enabled && start === revision)
     try {

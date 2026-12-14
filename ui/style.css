@@ -24,7 +24,7 @@ nav p{padding:12px;font-size:13px}
 .settings{width:100%;justify-content:flex-start;gap:11px;padding:11px;margin:8px 0;color:white}
 .settings:not(:disabled):hover{background:#26574b}
 .settings i{margin-left:auto;background:#cff392;width:7px;height:7px;border-radius:50%}
-.about{width:min(435px,91vw);padding:22px 27px 26px;border:1px solid var(--line);border-radius:18px;color:inherit;box-shadow:0 22px 80px #09221b38}
+.about{width:min(435px,91vw);padding:22px 27px 26px;border:1px solid var(--line);border-radius:18px;color:#20352f;background:white;box-shadow:0 22px 80px #09221b38}
 .about::backdrop{background:#0b252164}
 .aboutHeader,.aboutRow,.updateStatus{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .aboutHeader{margin-bottom:10px}.aboutHeader h2{font-size:20px}

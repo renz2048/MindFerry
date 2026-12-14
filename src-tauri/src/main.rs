@@ -21,7 +21,7 @@ async fn check_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
         .map_err(|e| e.to_string())?;
     let update = updater.check().await.map_err(|e| match e {
         tauri_plugin_updater::Error::ReleaseNotFound => {
-            "暂无可用的发布清单，请稍后重试。".to_string()
+            "暂未找到可用的正式版本，请稍后再试。".to_string()
         }
         _ => format!("检查失败，请检查网络后重试。{e}"),
     })?;
