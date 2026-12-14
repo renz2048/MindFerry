@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.mindferry/
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+.local/
+src-tauri/binaries/
+release-assets/
+*.key
+*.key.pub

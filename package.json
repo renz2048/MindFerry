@@ -1,0 +1,19 @@
+{
+  "name": "mindferry",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "desktop": "npm run build && cargo build --manifest-path src-tauri/Cargo.toml --release --locked"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "vite": "5.4.11"
+  }
+}

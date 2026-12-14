@@ -1,0 +1,64 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { updateController } from '../ui/update.js'
+
+function fixture(saved, hook = () => {}) {
+  const calls = []
+  const storage = { getItem: () => saved, setItem: (_, value) => { saved = value } }
+  const run = async (command, args) => {
+    calls.push([command, args])
+    hook(command)
+    if (command === 'check_update') return '1.2.3'
+  }
+  const create = () => updateController(storage, run, () => {}, () => true)
+  return { calls, control: create(), create }
+}
+
+test('enabled by default and installs the checked version', async () => {
+  const { calls, control } = fixture()
+  assert.equal(control.snapshot().enabled, true)
+  await control.run('auto')
+  assert.deepEqual(calls, [['check_update', undefined], ['download_update', { version: '1.2.3' }],
+    ['finish_update', { install: true }]])
+})
+
+test('disabled survives restart and allows manual check without silent installation', async () => {
+  const { calls, control, create } = fixture()
+  control.toggle(false)
+  const restarted = create()
+  await restarted.run('auto')
+  assert.equal(calls.length, 0)
+  await restarted.run('manual')
+  assert.deepEqual(calls, [['check_update', undefined]])
+  await restarted.run('install')
+  assert.deepEqual(calls.at(-1), ['finish_update', { install: true }])
+  assert.equal(restarted.snapshot().enabled, false)
+})
+
+test('disabling while a download is pending discards it', async () => {
+  const { calls, control } = fixture('true', command => {
+    if (command === 'download_update') control.toggle(false)
+  })
+  await control.run('auto')
+  assert.deepEqual(calls.at(-1), ['finish_update', { install: false }])
+})
+
+test('failed verification never installs', async () => {
+  const { calls, control } = fixture('true', command => {
+    if (command === 'download_update') throw Error('invalid signature')
+  })
+  await control.run('auto')
+  assert.equal(control.snapshot().phase, 'error')
+  assert.ok(!calls.some(([name]) => name === 'finish_update'))
+})
+
+test('no background installation when a transfer is in progress', async () => {
+  const calls = []
+  const control = updateController({ getItem: () => null }, async command => {
+    calls.push(command)
+    return '1.2.3'
+  }, () => {}, () => false)
+  await control.run('auto')
+  assert.deepEqual(calls, ['check_update'])
+  assert.equal(control.snapshot().phase, 'available')
+})
