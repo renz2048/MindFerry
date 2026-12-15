@@ -6,6 +6,7 @@ import { Settings } from './Settings.jsx'
 
 const names = { codex: 'Codex', zcode: 'ZCode' }
 const icons = {
+  cloud: 'M6 18a4.5 4.5 0 0 1-.5-9A6.7 6.7 0 0 1 18 8a5 5 0 0 1 0 10Z',
   folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
   swap: 'M3 7h17l-4-4M21 17H4l4 4',
   arrow: 'M3 12h18m-7-7 7 7-7 7',
@@ -29,6 +30,37 @@ function Agent({ name }) {
   return <span className="agent"><i className={name}>{name === 'codex' ? '›_' : 'Z'}</i>{names[name]}</span>
 }
 
+const modes = {
+  wsl: ['本地项目 · WSL', 'Codex 将通过 Windows 的 WSL 路径使用原目录。使用项目时请保持发行版运行。'],
+  bind: ['本地项目 · Docker 挂载', 'Codex 将使用容器绑定的本机目录，修改会反映到挂载的文件中。'],
+  remote: ['远程项目 · SSH', 'Codex 将使用远程主机和原目录。首次连接可能需要在 Codex 配置 SSH 登录。不会复制凭据。']
+}
+const keyOf = p => p?.remoteId || p?.path
+function ProjectIcon({ project }) {
+  if (!project.remoteId) return <Icon name="folder" />
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+    <path d={icons.cloud}/>
+    {!project.connected && <path d="M3 3L21 21" stroke="#ff7878" strokeWidth="2.8"/>}
+  </svg>
+}
+
+function DeviceDetails({ project, detail }) {
+  const [type, description] = modes[project.mode]
+  return <section className="devicePanel">
+    <div className="deviceHeader"><ProjectIcon project={project}/><b>{project.device}</b>
+      <small>{project.connected ? '已连接' : project.containerRunning ? '无可用挂载' : '未连接'}</small></div>
+    <dl>
+      <dt>设备目录</dt><dd>{project.path || '暂无目录信息'}</dd>
+      <dt>同步为</dt><dd>{type}</dd>
+      <dt>Codex 项目</dt><dd>{detail.targetName || project.targetName}</dd>
+      {project.connected && <><dt>{project.mode === 'remote' ? '远程主机' : '本地目录'}</dt>
+        <dd>{project.mode === 'remote' ? project.device : project.destination}</dd></>}
+    </dl>
+    <p>{project.connected ? description : project.reason}</p>
+  </section>
+}
+
 const empty = { chats: [], memories: [], warnings: [] }
 const request = params => invoke('exchange', { request: params })
 function App() {
@@ -50,7 +82,7 @@ function App() {
   const visible = detail[tab].filter(x => x.title.toLowerCase().includes(search.trim().toLowerCase()))
   const ready = project && detail.revision
   const current = visible.find(x => x.id === focused) || visible[0]
-  const params = { origin, path: project?.path, ...selected }
+  const params = { origin, path: project?.path, remoteId: project?.remoteId, ...selected }
   const action = selected.chats.length ? '共享记忆' : selected.memories.length ? '同步记忆' : '同步项目'
   async function perform(fn) {
     setBusy(true); setError('')
@@ -62,14 +94,16 @@ function App() {
   }
   async function loadProject(item, from) {
     reset(); setProject(item || null)
-    if (item) setDetail(await request({ action: 'inspect', origin: from, path: item.path }))
+    if (item && (!item.remoteId || item.connected)) {
+      setDetail(await request({ action: 'inspect', origin: from, path: item.path, remoteId: item.remoteId }))
+    }
   }
   function refresh(from = origin, keep = true) {
     perform(async () => {
       reset(); setProject(null); setProjects([]); setOrigin(from)
       const list = await request({ action: 'projects', origin: from })
       setProjects(list)
-      const next = list.find(p => keep && p.path === project?.path) || list.find(p => p.name === 'MindFerry')
+      const next = list.find(p => keep && keyOf(p) === keyOf(project)) || list.find(p => !p.remoteId && p.name === 'MindFerry')
       await loadProject(next, from)
     })
   }
@@ -101,11 +135,12 @@ function App() {
       <Brand />
       <div className="sideLabel">来源项目 <span>{projects.length}</span></div>
       <nav>
-        {projects.map(p => <button key={p.path} title={p.path} disabled={busy}
-          className={project?.path === p.path ? 'active' : ''}
+        {projects.map(p => <button key={keyOf(p)} title={p.remoteId ? [p.device,p.path,p.reason].filter(Boolean).join(' · ') : p.path} disabled={busy}
+          className={keyOf(project) === keyOf(p) ? 'active' : ''}
           onClick={() => perform(() => loadProject(p, origin))}>
-          <Icon name="folder" /><span>{p.name}</span></button>)}
-        {!projects.length && <p>{busy ? '正在读取…' : '没有可用的本机项目'}</p>}
+          <ProjectIcon project={p}/><span>{p.name}{p.remoteId &&
+            <small className="deviceName">{p.connected ? p.device : (p.containerRunning ? '无可用挂载 · ' : '未连接 · ') + p.device}</small>}</span></button>)}
+        {!projects.length && <p>{busy ? '正在读取…' : '没有可用的项目'}</p>}
       </nav>
       <Settings blocked={busy || !!modal || !!result || total > 0} onInstall={setInstalling}/>
       <div className="privacy"><Icon name="shield" />会话仅在本机传输</div>
@@ -128,7 +163,7 @@ function App() {
             {detail.exists ? names[target] + ' 已有此项目' : '将在 ' + names[target] + ' 新建项目'}</span>}
         </div>
         {detail.warnings.length > 0 && <div className="error">{detail.warnings.join(' · ')}</div>}
-        <section className="panels">
+        {project.remoteId ? <DeviceDetails project={project} detail={detail}/> : <section className="panels">
           <div className="items">
             <div className="tabs">{['chats', 'memories'].map(key =>
               <button key={key} className={tab === key ? 'on' : ''} onClick={() => {
@@ -160,11 +195,13 @@ function App() {
               </> : <div className="empty">选择一条记录查看正文</div>}
             </article>
           </div>
-        </section>
+        </section>}
         <footer>
-          <div><b>已选 {selected.chats.length} 条会话 · {selected.memories.length} 条记忆</b>
+          {project.remoteId ? <div><b>{detail.exists ? 'Codex 已关联此项目' : '仅同步项目'}</b>
+            <small>{project.connected ? '不导入远程会话和记忆。' : '此项目暂时无法同步，请检查设备状态或挂载目录。'}</small>
+          </div> : <div><b>已选 {selected.chats.length} 条会话 · {selected.memories.length} 条记忆</b>
             <small>{total ? '先预览导入清单，确认后才会写入。' : detail.exists ? '项目已关联，勾选会话或记忆即可继续。' : '不勾选内容时，仅关联原项目目录。'}</small>
-          </div>
+          </div>}
           <button className="primary" disabled={installing || busy || !ready || (!total && detail.exists)}
             onClick={preview}>{busy ? '正在处理…' : action}<Icon name="arrow" /></button>
         </footer>
@@ -173,6 +210,12 @@ function App() {
     {(modal || result) && <div className="overlay"><div className="dialog" role="dialog" aria-modal="true">
       {modal ? <>
         <h2>确认同步到 {names[target]}</h2>
+        {modal.remote ? <>
+          <p className="summary">{modal.targetName} · {modes[modal.mode][0]}</p>
+          <div className="review">{project.device}<p>{project.path}</p>
+            {modal.mode !== 'remote' && <p>→ {modal.destination}</p>}</div>
+          <p>{modes[modal.mode][1]}</p>
+        </> : <>
         <p className="summary">{project.name} · {modal.repair ? '修复 Codex 侧栏归属' : modal.added ? '关联原目录' : '使用已有项目'}</p>
         <div className="review">
           <div>新增 {modal.count} 条会话 · 共享 {selected.memories.length} 条记忆 · 跳过 {modal.skipped} 个重复项</div>
@@ -180,13 +223,14 @@ function App() {
           {detail.memories.filter(m => selected.memories.includes(m.id)).map(m => <p key={m.id}>记忆 · {m.title}</p>)}
         </div>
         <p>项目文件留在原目录。勾选的记忆会写入目标记忆库，并作为背景加入每条新会话。只选记忆时，将创建一条项目记忆会话。</p>
+        </>}
         <p>请先完全退出 {names[target]}。写入前会在本机备份相关数据库，备份和导入内容均为明文。</p>
         {errorBox}
         <div className="actions"><button disabled={busy} onClick={() => { setModal(null); setError('') }}>取消</button>
           <button className="primary" disabled={busy} onClick={confirm}>{busy ? '处理中…' : modal.count || modal.added ? '确认同步' : modal.repair ? '确认修复' : '确认无变化'}</button></div>
       </> : <>
         <h2>{result.backup ? '同步完成' : '内容已是最新'}</h2>
-        <p>{result.added ? '已关联项目目录。' : ''}新增 {result.count} 条会话。重新打开 {names[target]}，在「{project.name}」中查看。</p>
+        <p>{result.added ? '已关联项目目录。' : ''}{!result.remote && '新增 ' + result.count + ' 条会话。'}重新打开 {names[target]}，在「{result.targetName || project.name}」中查看。</p>
         {result.backup && <div className="review">本地备份<p>{result.backup}</p></div>}
         <div className="actions"><button className="primary" onClick={() => refresh()}>完成</button></div>
       </>}

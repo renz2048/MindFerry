@@ -11,7 +11,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from . import sidebar
+from . import devices, remote, sidebar
 from .bridge import Bridge, CLIENTS, OTHER, preview, redact, stamp
 from .native import (codex_project, dump, insert, now, to_codex, to_zcode,
                      uid, write_new, zcode_project)
@@ -57,7 +57,7 @@ def project_id(db, app, path):
     return next(iter(matches), None)
 
 
-def projects(bridge, app):
+def projects(bridge, app, include_remote=True):
     result = {}
     with database(bridge.roots[app] / INDEX[app]) as db:
         found = registered(db, app)
@@ -77,6 +77,10 @@ def projects(bridge, app):
             key = canonical(path)
             if key not in result:
                 result[key] = dict(name=label or path.name, path=str(path))
+        if app == "zcode" and include_remote:
+            for item in devices.projects(db, bridge.roots["zcode"]):
+                result[item["remoteId"]] = {k:v for k,v in item.items()
+                                            if k not in ("endpoint", "containerId")}
     return list(result.values())
 
 
@@ -275,11 +279,14 @@ def dispatch(request, home=None):
     target = OTHER[origin]
     action = request["action"]
     home = Path(home or Path.home())
+    if request.get("remoteId"):
+        return remote.dispatch(request, home)
     base = Bridge(home, home=home)
-    available = projects(base, origin)
+    available = projects(base, origin, include_remote=action == "projects")
     if action == "projects":
         return available
-    item = next((item for item in available if item["path"] == request["path"]), None)
+    item = next((item for item in available if not item.get("remoteId")
+                 and item["path"] == request["path"]), None)
     if not item:
         raise ValueError("项目路径已变更，请刷新项目列表")
     bridge = Bridge(item["path"], home=home)

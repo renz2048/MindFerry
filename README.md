@@ -1,4 +1,4 @@
-# MindFerry 0.3.0
+# MindFerry 0.4.0
 
 在同一台电脑上，把选中的 ZCode 或 Codex 桌面会话、记忆和项目带到另一端。使用 Tauri 2、Rust 和 React，界面运行在系统 WebView 中。Rust 负责桌面窗口和本地请求，随应用分发的 Python 适配器负责解析会话、备份和写入数据。
 
@@ -19,6 +19,20 @@ Windows 使用 WebView2。Linux AppImage 需有可执行权限。当前原生会
 点击左下角「设置」打开「关于」。第一行显示版本与「检查更新」，第二行可切换「自动更新」。首次运行默认开启，设置保存在本机。关闭后启动时不再自动检查、下载或安装，仍可手动检查并点击「立即更新」。自动下载期间关闭会阻止后续安装。已进入安装阶段时开关暂时不可用。
 
 应用启动后检查 GitHub Releases 中的 `latest.json`。自动更新仅在空闲时安装，已选中待同步内容或正在同步时，可稍后手动更新。更新只传输发布清单和安装文件，不上传项目和对话。系统可能要求确认安装权限。尚无正式发布时会显示相应提示。
+
+## 从 ZCode 远程设备同步项目
+
+选择 **ZCode → Codex**，点击「刷新」。左侧文件夹表示本机项目，云图标表示远程项目。带红斜线的项目仍可查看名称和不可用原因，但不能同步。选中可用的云项目后，核对设备、来源目录和目标目录，点击「同步项目」。保持来源设备连接，完全退出 Codex，再点击「确认同步」。重开 Codex 查看项目。
+
+| 来源 | Codex 中的项目 | 要求 |
+| --- | --- | --- |
+| SSH 服务器 | 远程主机下的原名项目 | 保持 ZCode 连接。优先复用已有 SSH 主机，否则登记主机名、用户、端口或 SSH 别名。首次登录可能需要自行配置 Codex 的 SSH 连接 |
+| WSL | 本地项目 `ZCode-wsl-原项目名` | Windows 上发行版正在运行，项目可通过 `\\wsl.localhost\发行版\目录` 或 `\\wsl$\发行版\目录` 访问 |
+| Docker | 本地项目 `ZCode-docker-原项目名` | 本机 Docker CLI、运行中的容器、可访问的本机绑定挂载。嵌套挂载按最具体的目录匹配 |
+
+远程设备只同步项目登记，不复制项目文件、凭据、会话或记忆。挂载目录内的修改直接作用于原文件。Docker 内部卷、未挂载目录和远程 Docker 引擎不支持同步。已登记的目录复用现有项目并保留名称，不会覆盖用户自定义项目名。
+
+设备项目来自 ZCode 的远程项目缓存。多根项目逐目录显示，跨设备同路径独立识别。检查服务器时只核对 ZCode 及其 SSH 子进程的现有连接与目标地址、端口，不主动登录。跳板、代理或系统权限限制可能导致无法确认连接。只有 ZCode 服务 URL 时，需有可关联的 SSH 配置或 Codex 中唯一匹配的 SSH 主机。设备状态变化后请刷新，确认同步时会再次核对。
 
 ## 从 ZCode 接续到 Codex
 
@@ -72,12 +86,13 @@ Windows 使用 WebView2。Linux AppImage 需有可执行权限。当前原生会
 
 ```powershell
 npm ci
+python -m pip install psutil==7.2.2
 npm run desktop
 python -X utf8 -m unittest discover -v
 node --test tests/update.test.js
 ```
 
-开发版在 `src-tauri/target/release/` 生成可执行文件与 `MindFerry.pyz`，需要本机 Python 3.11 或更高版本。构建安装包时，在 Python 3.12 环境中安装工作流指定的 PyInstaller，运行 `python tools/freeze.py`，再使用工作流中的 Tauri 命令。前端位于 `ui/`，桌面入口在 `src-tauri/src/main.rs`，存储适配器在 `mindferry/native.py` 和 `mindferry/transfer.py`。测试使用临时目录与模拟数据。
+开发版在 `src-tauri/target/release/` 生成可执行文件与 `MindFerry.pyz`，需要本机 Python 3.11 或更高版本。构建安装包时，在 Python 3.12 环境中安装工作流指定的 PyInstaller 和 psutil，运行 `python tools/freeze.py`，再使用工作流中的 Tauri 命令。前端位于 `ui/`，桌面入口在 `src-tauri/src/main.rs`，远程设备适配器在 `mindferry/devices.py` 和 `mindferry/remote.py`。测试使用临时目录与模拟数据。
 
 ## 旧版只读接续工具
 

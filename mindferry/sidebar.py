@@ -1,6 +1,8 @@
 """Codex Desktop has a separate local project registry from app-server."""
 import json
+import uuid
 from copy import deepcopy
+from urllib.parse import quote
 
 from .native import dump
 from .sources import canonical
@@ -13,8 +15,7 @@ ASSIGNMENTS = "thread-project-assignments"
 HOSTS = "thread-project-membership-host-ids"
 
 
-def changes(db, root, path, server_id, name, tids, ms, schema="desktop"):
-    """Compute a minimal set of JSON changes. Never move a manually assigned thread."""
+def settings(db, schema):
     original = {}
     updated = {}
 
@@ -28,6 +29,12 @@ def changes(db, root, path, server_id, name, tids, ms, schema="desktop"):
         updated[scope, key] = value
         return value
 
+    return load, lambda: {key: value for key, value in updated.items() if original[key] != value}
+
+
+def changes(db, root, path, server_id, name, tids, ms, schema="desktop"):
+    """Compute a minimal set of JSON changes. Never move a manually assigned thread."""
+    load, diff = settings(db, schema)
     local = load(PROJECTS)
     maps = load(MAPPING)
     host = "local:" + str(root)
@@ -74,7 +81,66 @@ def changes(db, root, path, server_id, name, tids, ms, schema="desktop"):
         hosts[tid] = "local"
     ids = set(tids)
     loose[:] = [tid for tid in loose if tid not in ids]
-    return {key: value for key, value in updated.items() if original[key] != value}
+    return diff()
+
+
+def remote_changes(db, item):
+    """Register just the SSH host, remote root and order used by the desktop."""
+    load, diff = settings(db, "main")
+    connections = load("codex-managed-remote-connections", list)
+    projects = load("remote-projects", list)
+    endpoint = item["endpoint"]
+    alias = endpoint.get("alias")
+
+    def matches(conn):
+        label = conn.get("alias") or conn.get("sshAlias")
+        address = conn.get("hostname") or conn.get("sshHost") or ""
+        if "matchHost" in endpoint:
+            host = endpoint["matchHost"].casefold()
+            return host in {address.split("@")[-1].casefold(), (label or "").casefold()}
+        if alias:
+            return alias == label
+        return address == endpoint["hostname"] and (conn.get("sshPort") or 22) == endpoint["port"]
+
+    found = [conn for conn in connections if matches(conn)]
+    if len(found) > 1:
+        raise ValueError("多个 Codex 主机对应此服务器，请先在 Codex 中确认主机。")
+    if found:
+        host = found[0]["hostId"]
+    else:
+        if "matchHost" in endpoint:
+            raise ValueError("此地址是 ZCode 服务地址。请先在 Codex 添加同名 SSH 主机，再刷新。")
+        host = ("remote-ssh-discovered:" + quote(alias, safe="") if alias else
+                str(uuid.uuid5(uuid.NAMESPACE_URL, "mindferry:ssh:" + dump(endpoint))))
+        if any(conn["hostId"] == host for conn in connections):
+            raise ValueError("Codex 主机配置冲突，未覆盖。")
+        connections.append(dict(hostId=host, displayName=item["device"], identity=None,
+                                source="discovered" if alias else "codex-managed",
+                                alias=alias or None, hostname=None if alias else endpoint["hostname"],
+                                sshPort=None if alias else endpoint["port"]))
+    path = item["path"].rstrip("/") or "/"
+    existing = [p for p in projects if p["hostId"] == host and
+                (p["remotePath"].rstrip("/") or "/") == path]
+    if len(existing) > 1:
+        raise ValueError("Codex 中存在多个相同远端目录，无法确定项目。")
+    if existing:
+        project = existing[0]
+    else:
+        pid = str(uuid.uuid5(uuid.NAMESPACE_URL, "mindferry:remote:" + dump([host, path])))
+        project = dict(id=pid, hostId=host, remotePath=path, label=item["name"])
+        projects.append(project)
+    pid = project["id"]
+    order = load("project-order", list)
+    if pid not in order:
+        order.append(pid)
+    scopes = db.execute("SELECT scope FROM settings WHERE key=? AND scope LIKE ?",
+                        (ORDER, "electron-owner-atoms:%")).fetchall()
+    if len(scopes) == 1:
+        sidebar = load(ORDER, list, scopes[0][0])
+        entry = "codex:project:" + pid
+        if entry not in sidebar:
+            sidebar.append(entry)
+    return project, diff()
 
 
 def write(db, updates, schema="desktop"):
