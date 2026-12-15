@@ -178,13 +178,27 @@ def visible_branch(db, row):
     if not row["revert"]:
         return -1, set()
     state = json.loads(row["revert"])
-    if state.get("branchGeneration") != 1 or not isinstance(state.get("keptMessageIDs"), list):
+    if not isinstance(state, dict):
+        raise ValueError("无法识别 ZCode 回退分支")
+    generation = state.get("branchGeneration")
+    kept = state.get("keptMessageIDs")
+    if (type(generation) is not int or generation < 1 or not isinstance(kept, list)
+            or not all(isinstance(mid, str) for mid in kept)):
         raise ValueError("无法识别 ZCode 回退分支")
     edge = db.execute("SELECT sequence FROM message WHERE session_id=? AND id=?",
                       (row["id"], state["branchCutAfterMessageID"])).fetchone()
     if not edge or edge[0] is None:
         raise ValueError("缺少 ZCode 回退边界")
-    return edge[0], set(state["keptMessageIDs"])
+    if generation > 1:
+        # Repeated conversation rewinds list the surviving prefix across all branches.
+        if state.get("kind") != "conversation_rewind" or state.get("scope") != "conversation":
+            raise ValueError("无法识别 ZCode 回退分支")
+        prefix = dict(db.execute("SELECT id,sequence FROM message WHERE session_id=? AND sequence<=?",
+                                 (row["id"], edge[0])))
+        target = prefix.get(state.get("targetMessageID"))
+        if target is None or any(mid not in prefix or prefix[mid] >= target for mid in kept):
+            raise ValueError("无法确认 ZCode 回退内容")
+    return edge[0], set(kept)
 
 
 def zcode_messages(db, row):

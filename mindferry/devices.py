@@ -149,7 +149,7 @@ def cached_devices(db):
     fields = {col[1] for col in db.execute("PRAGMA table_info(remote_project_entries)")}
     deleted = "AND coalesce(r.cached_deleted,0)=0" if "cached_deleted" in fields else ""
     for row in db.execute(f"""SELECT h.host_id,h.kind,h.target_json,h.last_connection_status,
-                    r.entry_id,r.cached_name,r.cached_roots_json,r.legacy_workspace_json
+                    r.entry_id,r.remote_project_id,r.cached_name,r.cached_roots_json,r.legacy_workspace_json
               FROM remote_project_entries r JOIN hosts h ON r.host_id=h.host_id
               WHERE h.host_id!='local' {deleted}
               ORDER BY h.host_id,r.cached_name,r.entry_id"""):
@@ -189,6 +189,9 @@ def projects(db, zroot, only=None):
         item = dict(remoteId=ident, path=path, name=label, kind=kind, connected=False,
                     device=info.get("displayName") or kind.upper(), targetName=label,
                     mode="remote", reason="设备未连接，请在 ZCode 中连接后刷新。")
+        if only:
+            item["source"] = dict(host=row["host_id"], project=row["remote_project_id"],
+                                  user=target.get("user") or info.get("osUser"))
         try:
             if kind == "wsl":
                 item.update(device=target.get("distro") or "WSL", targetName="ZCode-wsl-" + label, mode="wsl")

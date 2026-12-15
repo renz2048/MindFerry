@@ -27,6 +27,9 @@ nav p{padding:12px;font-size:13px}
 .devicePanel dl{display:grid;grid-template-columns:110px minmax(0,1fr);gap:17px 12px;margin:20px 0}
 .devicePanel dt{color:var(--muted);font-size:13px}.devicePanel dd{margin:0;overflow-wrap:anywhere;user-select:text}
 .devicePanel p{border-radius:8px;background:#eff6f2;color:#326051;font-size:13px;padding:13px 16px}
+.deviceRead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:18px}
+.deviceLink{flex:none;margin-left:auto}
+.review+.review{margin-top:8px}
 .privacy{gap:7px;font-size:12px;color:#b4d3c6;padding:20px 9px;border-top:1px solid #ffffff20}
 .settings{width:100%;justify-content:flex-start;gap:11px;padding:11px;margin:8px 0;color:white}
 .settings:not(:disabled):hover{background:#26574b}

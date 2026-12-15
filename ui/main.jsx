@@ -45,7 +45,7 @@ function ProjectIcon({ project }) {
   </svg>
 }
 
-function DeviceDetails({ project, detail }) {
+function DeviceDetails({ project, detail, busy, onRead }) {
   const [type, description] = modes[project.mode]
   return <section className="devicePanel">
     <div className="deviceHeader"><ProjectIcon project={project}/><b>{project.device}</b>
@@ -58,6 +58,12 @@ function DeviceDetails({ project, detail }) {
         <dd>{project.mode === 'remote' ? project.device : project.destination}</dd></>}
     </dl>
     <p>{project.connected ? description : project.reason}</p>
+    {detail.revision && <div className="deviceRead">
+      <button className="soft" disabled={busy} onClick={onRead}><Icon name="chat"/>
+        {detail.loaded ? '返回会话和记忆' : busy ? '正在读取…' : '读取会话和记忆'}</button>
+      <small>{project.mode === 'remote' ? '通过 SSH 读取预览，选中的内容将写入远端 Codex。' :
+        '从设备读取预览，选中的内容将写入本机 Codex。'}</small>
+    </div>}
   </section>
 }
 
@@ -68,6 +74,7 @@ function App() {
   const [projects, setProjects] = useState([])
   const [project, setProject] = useState(null)
   const [detail, setDetail] = useState(empty)
+  const [showDevice, setShowDevice] = useState(true)
   const [tab, setTab] = useState('chats')
   const [focused, setFocused] = useState(null)
   const [selected, setSelected] = useState({ chats: [], memories: [] })
@@ -83,14 +90,25 @@ function App() {
   const ready = project && detail.revision
   const current = visible.find(x => x.id === focused) || visible[0]
   const params = { origin, path: project?.path, remoteId: project?.remoteId, ...selected }
-  const action = selected.chats.length ? '共享记忆' : selected.memories.length ? '同步记忆' : '同步项目'
+  const action = selected.chats.length ? (project?.remoteId ? '同步所选' : '共享记忆') :
+    selected.memories.length ? '同步记忆' : '同步项目'
   async function perform(fn) {
     setBusy(true); setError('')
     try { await fn() } catch (e) { setError(String(e)) } finally { setBusy(false) }
   }
   function reset() {
     setSelected({ chats: [], memories: [] }); setTab('chats'); setSearch('')
-    setDetail(empty); setFocused(null); setResult(null); setModal(null)
+    setDetail(empty); setShowDevice(true); setFocused(null); setResult(null); setModal(null)
+  }
+  function readDevice() {
+    if (detail.loaded) return setShowDevice(false)
+    perform(async () => {
+      const data = await request({ ...params, action: 'inspect', content: true })
+      const loaded = !!(data.chats.length || data.memories.length || !data.warnings.length)
+      setDetail({ ...data, loaded })
+      setTab(!data.chats.length && data.memories.length ? 'memories' : 'chats')
+      setShowDevice(!loaded)
+    })
   }
   async function loadProject(item, from) {
     reset(); setProject(item || null)
@@ -114,12 +132,14 @@ function App() {
     return () => window.removeEventListener('keydown', close)
   }, [busy])
   function toggle(ids, checked) {
+    if (busy || modal) return
     const picked = new Set(selected[tab])
     ids.forEach(id => checked ? picked.add(id) : picked.delete(id))
     setSelected({ ...selected, [tab]: [...picked] })
   }
   function preview() {
-    perform(async () => setModal(await request({ ...params, action: 'preview', revision: detail.revision })))
+    const revision = !total && detail.projectRevision ? detail.projectRevision : detail.revision
+    perform(async () => setModal(await request({ ...params, action: 'preview', revision })))
   }
   function confirm() {
     perform(async () => {
@@ -143,7 +163,7 @@ function App() {
         {!projects.length && <p>{busy ? '正在读取…' : '没有可用的项目'}</p>}
       </nav>
       <Settings blocked={busy || !!modal || !!result || total > 0} onInstall={setInstalling}/>
-      <div className="privacy"><Icon name="shield" />会话仅在本机传输</div>
+      <div className="privacy"><Icon name="shield" />确认后才写入</div>
     </aside>
     <main>
       <header>
@@ -158,12 +178,17 @@ function App() {
         <p>从左侧选择 {names[origin]} 项目，查看可以同步到 {names[target]} 的会话和记忆。</p></section> :
       <>
         <div className="project">
-          <div><h1>{project.name}</h1><div className="path" title={project.path}>{project.path}</div></div>
+          <div><h1>{project.name}</h1><div className="path" title={project.path}>
+            {project.remoteId && project.device + ' · '}{project.path}</div></div>
+          {project.remoteId && !showDevice && <button className="soft deviceLink" disabled={busy}
+            onClick={() => setShowDevice(true)}><Icon name="cloud"/>设备详情</button>}
           {ready && <span className={'pill ' + (detail.exists ? 'exists' : '')}>
             {detail.exists ? names[target] + ' 已有此项目' : '将在 ' + names[target] + ' 新建项目'}</span>}
         </div>
         {detail.warnings.length > 0 && <div className="error">{detail.warnings.join(' · ')}</div>}
-        {project.remoteId ? <DeviceDetails project={project} detail={detail}/> : <section className="panels">
+        {project.remoteId && showDevice ?
+          <DeviceDetails project={project} detail={detail} busy={busy} onRead={readDevice}/> :
+        <section className="panels">
           <div className="items">
             <div className="tabs">{['chats', 'memories'].map(key =>
               <button key={key} className={tab === key ? 'on' : ''} onClick={() => {
@@ -197,8 +222,9 @@ function App() {
           </div>
         </section>}
         <footer>
-          {project.remoteId ? <div><b>{detail.exists ? 'Codex 已关联此项目' : '仅同步项目'}</b>
-            <small>{project.connected ? '不导入远程会话和记忆。' : '此项目暂时无法同步，请检查设备状态或挂载目录。'}</small>
+          {project.remoteId && !detail.loaded ? <div><b>{!project.connected ? '暂时无法同步' :
+            detail.exists ? 'Codex 已关联此项目' : '仅同步项目'}</b>
+            <small>{project.connected ? '需要同步内容时，请先读取会话和记忆。' : '请检查设备状态或挂载目录。'}</small>
           </div> : <div><b>已选 {selected.chats.length} 条会话 · {selected.memories.length} 条记忆</b>
             <small>{total ? '先预览导入清单，确认后才会写入。' : detail.exists ? '项目已关联，勾选会话或记忆即可继续。' : '不勾选内容时，仅关联原项目目录。'}</small>
           </div>}
@@ -210,28 +236,26 @@ function App() {
     {(modal || result) && <div className="overlay"><div className="dialog" role="dialog" aria-modal="true">
       {modal ? <>
         <h2>确认同步到 {names[target]}</h2>
-        {modal.remote ? <>
-          <p className="summary">{modal.targetName} · {modes[modal.mode][0]}</p>
-          <div className="review">{project.device}<p>{project.path}</p>
-            {modal.mode !== 'remote' && <p>→ {modal.destination}</p>}</div>
-          <p>{modes[modal.mode][1]}</p>
-        </> : <>
-        <p className="summary">{project.name} · {modal.repair ? '修复 Codex 侧栏归属' : modal.added ? '关联原目录' : '使用已有项目'}</p>
+        <p className="summary">{modal.targetName || project.name} · {modal.repair ? '修复 Codex 侧栏归属' : modal.added ? '关联原目录' : '使用已有项目'}</p>
+        {modal.remote && <p>{modes[modal.mode][0]} · {project.device}<br/>{modal.destination}</p>}
         <div className="review">
-          <div>新增 {modal.count} 条会话 · 共享 {selected.memories.length} 条记忆 · 跳过 {modal.skipped} 个重复项</div>
+          <div>新增 {modal.count} 条会话 · 已选 {selected.memories.length} 条记忆 · 跳过 {modal.skipped} 个重复项</div>
           {modal.titles.map((t, i) => <p key={i}>{t}</p>)}
           {detail.memories.filter(m => selected.memories.includes(m.id)).map(m => <p key={m.id}>记忆 · {m.title}</p>)}
         </div>
-        <p>项目文件留在原目录。勾选的记忆会写入目标记忆库，并作为背景加入每条新会话。只选记忆时，将创建一条项目记忆会话。</p>
-        </>}
-        <p>请先完全退出 {names[target]}。写入前会在本机备份相关数据库，备份和导入内容均为明文。</p>
+        {modal.remote && <p>{modes[modal.mode][1]}</p>}
+        {!!selected.memories.length && <p>勾选的记忆会写入目标记忆库，并作为背景加入每条新会话。只选记忆时，将创建一条项目记忆会话。</p>}
+        {modal.mode === 'remote' && total > 0 ?
+          <p>会话和记忆写入远端 Codex，本机登记项目和会话归属。请先退出本机和远端 Codex。两端写入前各自备份，备份和导入内容均为明文。</p> :
+          <p>请先完全退出 {names[target]}。写入前会在本机备份相关数据库，备份和导入内容均为明文。</p>}
         {errorBox}
         <div className="actions"><button disabled={busy} onClick={() => { setModal(null); setError('') }}>取消</button>
           <button className="primary" disabled={busy} onClick={confirm}>{busy ? '处理中…' : modal.count || modal.added ? '确认同步' : modal.repair ? '确认修复' : '确认无变化'}</button></div>
       </> : <>
         <h2>{result.backup ? '同步完成' : '内容已是最新'}</h2>
-        <p>{result.added ? '已关联项目目录。' : ''}{!result.remote && '新增 ' + result.count + ' 条会话。'}重新打开 {names[target]}，在「{result.targetName || project.name}」中查看。</p>
+        <p>{result.added ? '已关联项目目录。' : ''}{result.count > 0 && '新增 ' + result.count + ' 条会话。'}重新打开 {names[target]}，在「{result.targetName || project.name}」中查看。</p>
         {result.backup && <div className="review">本地备份<p>{result.backup}</p></div>}
+        {result.remoteBackup && <div className="review">远端备份<p>{result.remoteBackup}</p></div>}
         <div className="actions"><button className="primary" onClick={() => refresh()}>完成</button></div>
       </>}
     </div></div>}

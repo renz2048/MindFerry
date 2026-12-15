@@ -11,7 +11,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from . import devices, remote, sidebar
+from . import devices, sidebar
 from .bridge import Bridge, CLIENTS, OTHER, preview, redact, stamp
 from .native import (codex_project, dump, insert, now, to_codex, to_zcode,
                      uid, write_new, zcode_project)
@@ -85,7 +85,10 @@ def projects(bridge, app, include_remote=True):
 
 
 def inspect_project(bridge, origin):
-    source = bridge.read_source(origin)
+    return describe(bridge.read_source(origin), bridge.shared())
+
+
+def describe(source, shared=""):
     chats = []
     for chat in source.chats:
         messages = [[role, redact(body)] for role, body in chat.messages if body.strip()]
@@ -96,12 +99,12 @@ def inspect_project(bridge, origin):
     memories = []
     for key, body in source.memories.items():
         memories.append(dict(id=key, title=redact(key), text=redact(body)))
-    if shared := bridge.shared():
+    if shared:
         memories.insert(0, dict(id="@shared", title="MindFerry 共享记忆", text=redact(shared)))
     return dict(chats=chats, memories=memories, warnings=source.warnings)
 
 
-def make_plan(bridge, origin, name, data, chat_ids, memory_ids):
+def make_plan(bridge, origin, name, data, chat_ids, memory_ids, *, source_id=None, destination=None):
     if not isinstance(chat_ids, list) or not isinstance(memory_ids, list):
         raise ValueError("未指定同步范围")
     chats = [c for c in data["chats"] if c["id"] in chat_ids]
@@ -126,12 +129,12 @@ def make_plan(bridge, origin, name, data, chat_ids, memory_ids):
             else:
                 messages.append([role, body])
         title = prefix + chat["title"]
-        key = dump([origin, bridge.key, chat["id"], title, messages])
+        key = dump([origin, source_id or bridge.key, chat["id"], title, messages])
         identity = str(uuid.uuid5(uuid.NAMESPACE_URL, "mindferry:" + fingerprint(key)))
         if origin == "codex":
             identity = "sess_" + identity
         entries.append(dict(id=identity, title=title, messages=messages))
-    plan = dict(target=OTHER[origin], name=name, path=str(bridge.project), entries=entries,
+    plan = dict(target=OTHER[origin], name=name, path=destination or str(bridge.project), entries=entries,
                 memory=memory, memoryCount=len(memories), chatCount=len(chat_ids))
     plan["digest"] = fingerprint(dump(plan))
     return plan
@@ -206,7 +209,7 @@ def checked_ids(db, plan, pid, project):
     return ids
 
 
-def apply(bridge, plan):
+def apply(bridge, plan, *, desktop=True, expected=None):
     target = plan["target"]
     root = bridge.roots[target].resolve()
     if running(target):
@@ -216,7 +219,7 @@ def apply(bridge, plan):
         files["cli"] = root / "cli/db/db.sqlite"
     if target == "codex" and plan["memory"]:
         files["mem"] = root / "memories_1.sqlite"
-    if target == "codex":
+    if target == "codex" and desktop:
         files["desktop"] = root / sidebar.DESKTOP
     if not all(p.is_file() and p.resolve().is_relative_to(root) for p in files.values()):
         raise ValueError("目标数据库缺失或路径异常，请先完成客户端初始化")
@@ -229,10 +232,12 @@ def apply(bridge, plan):
                 db.execute(f"ATTACH DATABASE ? AS {alias}", (file.as_uri() + "?mode=rw",))
         pid = project_id(db, target, bridge.project)
         todo = pending(db, target, plan["entries"])
+        if expected is not None and expected != (pid, [e["id"] for e in todo]):
+            raise ValueError("目标项目已变化，请刷新再试。")
         ms = now()
         if target == "codex":
             ids = checked_ids(db, plan, pid, bridge.project)
-        if pid and not todo and (target != "codex" or not sidebar.changes(
+        if pid and not todo and (not desktop or target != "codex" or not sidebar.changes(
                 db, root, bridge.project, pid, plan["name"], ids, ms)):
             return dict(count=0, added=False, backup=None)
         snapshot(db, files, folder)
@@ -249,7 +254,7 @@ def apply(bridge, plan):
             write = to_codex if target == "codex" else to_zcode
             for i, entry in enumerate(todo):
                 write(db, root, bridge.project, pid, entry, ms - i, created)
-            if target == "codex":
+            if target == "codex" and desktop:
                 checked_ids(db, plan, pid, bridge.project)
                 args = (db, root, bridge.project, pid, plan["name"], ids, ms)
                 sidebar.write(db, sidebar.changes(*args))
@@ -280,6 +285,7 @@ def dispatch(request, home=None):
     action = request["action"]
     home = Path(home or Path.home())
     if request.get("remoteId"):
+        from . import remote
         return remote.dispatch(request, home)
     base = Bridge(home, home=home)
     available = projects(base, origin, include_remote=action == "projects")

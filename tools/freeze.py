@@ -14,6 +14,7 @@ work = root / ".local/freeze"
 work.mkdir(parents=True, exist_ok=True)
 subprocess.run([sys.executable, "-m", "PyInstaller", "--onefile", "--noconfirm",
                 "--clean", "--noupx", "--log-level", "WARN", "--name", name,
+                "--add-data", str(root / "mindferry/*.py") + ":mindferry",
                 "--paths", str(root), "--distpath", str(binary_dir),
                 "--specpath", str(work), "--workpath", str(work / "build"),
                 str(root / "tools/adapter.py")], cwd=root, check=True)
