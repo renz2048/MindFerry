@@ -41,7 +41,9 @@ def running_distros():
 
 
 def wsl_path(distro, path):
-    if not re.fullmatch(r"[\w][\w .-]*", distro) or ":" in path:
+    if (not re.fullmatch(r"[\w][\w .-]*", distro) or ":" in path or "\\" in path
+            or not path.startswith("/") or path.startswith("//") or ".." in PurePosixPath(path).parts
+            or any(ord(ch) < 32 for ch in path)):
         return None
     for host in ("wsl.localhost", "wsl$"):
         unc = Path(f"\\\\{host}\\{distro}").joinpath(*PurePosixPath(path).parts[1:])

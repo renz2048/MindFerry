@@ -1,6 +1,6 @@
 {
   "productName": "MindFerry",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "identifier": "com.mindferry.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -31,7 +31,7 @@
   "bundle": {
     "active": false,
     "category": "Utility",
-    "shortDescription": "Local project and conversation transfer between ZCode and Codex",
+    "shortDescription": "Local project and conversation sync across AI coding agents",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

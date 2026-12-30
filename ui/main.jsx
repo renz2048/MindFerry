@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import './style.css'
 import { Settings } from './Settings.jsx'
+import { Groups } from './Groups.jsx'
 
 const names = { codex: 'Codex', zcode: 'ZCode' }
 const icons = {
@@ -69,7 +70,7 @@ function DeviceDetails({ project, detail, busy, onRead }) {
 
 const empty = { chats: [], memories: [], warnings: [] }
 const request = params => invoke('exchange', { request: params })
-function App() {
+function SingleImport({ onGroups }) {
   const [origin, setOrigin] = useState('codex')
   const [projects, setProjects] = useState([])
   const [project, setProject] = useState(null)
@@ -153,6 +154,8 @@ function App() {
   return <div className="app">
     <aside>
       <Brand />
+      <button className="modeLink" disabled={busy || installing || !!modal || !!result || total > 0}
+        onClick={onGroups}><Icon name="folder" />项目同步组</button>
       <div className="sideLabel">来源项目 <span>{projects.length}</span></div>
       <nav>
         {projects.map(p => <button key={keyOf(p)} title={p.remoteId ? [p.device,p.path,p.reason].filter(Boolean).join(' · ') : p.path} disabled={busy}
@@ -260,5 +263,10 @@ function App() {
       </>}
     </div></div>}
   </div>
+}
+function App() {
+  const [single, setSingle] = useState(false)
+  return single ? <SingleImport onGroups={() => setSingle(false)} /> :
+    <Groups request={request} Brand={Brand} Icon={Icon} onImport={() => setSingle(true)}/>
 }
 createRoot(document.getElementById('root')).render(<App />)

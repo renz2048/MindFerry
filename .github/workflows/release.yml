@@ -43,6 +43,7 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: python -m pip install zstandard==0.25.0
       - run: python -m unittest discover -v
       - run: node --test tests/update.test.js
 
@@ -80,7 +81,7 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: rustup default stable
       - run: npm ci
-      - run: python -m pip install pyinstaller==6.22.3 psutil==7.2.2
+      - run: python -m pip install pyinstaller==6.22.3 psutil==7.2.2 zstandard==0.25.0
       - run: python tools/freeze.py
       - name: Build native installers
         env:

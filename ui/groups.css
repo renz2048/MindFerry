@@ -1,0 +1,87 @@
+.modeLink,.newGroup{width:100%;color:#e8f9ee;justify-content:flex-start;flex:none}
+.modeLink:not(:disabled):hover{background:#255448}
+.newGroup{background:#cff392;color:#174535;font-weight:600;justify-content:center}
+.newGroup:not(:disabled):hover{background:#bce376}
+.groups .brand,.groups .privacy{flex-shrink:0}
+.groups h1{flex:1;min-width:0;margin:0}
+.groups header{gap:10px}
+.groups .refresh{margin-left:0}
+.groups .deleteLink,.deleteDialog .dangerText{color:#a23427}
+.groups .deleteLink{margin-left:auto;border:1px solid #e6c8bf;font-size:13px}
+.groups .deleteLink:not(:disabled):hover{background:#fff0ec}
+.deleteDialog{width:min(452px,92vw);color:inherit;border:1px solid var(--line);padding:25px 27px;border-radius:16px;box-shadow:0 24px 68px #09221b38}
+.deleteDialog::backdrop{background:#0b25216b}
+.deleteDialog h2{font-size:19px;overflow-wrap:anywhere}
+.deleteDialog p{color:#50665f;font-size:13px;margin:12px 0;line-height:1.7}
+.deleteDialog label{display:flex;align-items:center;gap:9px;cursor:pointer;margin:18px 0 8px;font-size:14px;font-weight:600}
+.deleteDialog input{accent-color:#ab392d}
+.deleteDialog .outPath{background:#f3f6f4;padding:10px;border-radius:7px;color:#53665f}
+.deleteDialog .confirmDelete{background:#ab392d;color:white;padding:9px 18px;font-weight:600}
+.deleteDialog .confirmDelete:not(:disabled):hover{background:#91291f}
+.groupNotice{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:8px;margin-top:10px;background:#e6f4e9;color:#255741;font-size:13px;overflow-wrap:anywhere;overflow:auto;max-height:105px}
+.groupNotice.warning{background:#fff1e8;color:#913e16}
+.groupNotice button{flex:none;padding:0 6px;font-size:17px}
+.groups header button,.groupFooter button{flex:none}
+.groups .agent{font-size:13px;gap:7px}
+.groups .agent i{font-size:14px;flex:none}
+.groups .dsh{background:#3869a0}
+.groups .workbuddy{background:#a1592b}
+.groups nav p{color:#b5d3c7}
+.groupFooter{gap:10px}
+.groupFooter>div{margin-right:auto;font-size:13px}
+.groupContent{min-height:0;flex:1;overflow:auto;scrollbar-width:thin;scrollbar-color:#ccd9d2 transparent}
+.groups .paper{border:1px solid var(--line);background:white;border-radius:13px}
+.summaryFields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-top:18px}
+.summaryFields label,.noteField{font-weight:600;font-size:13px}
+.summaryFields input,.noteField textarea,.projectChoice select{font:inherit;font-weight:400;display:block;color:inherit;padding:9px 11px;background:white;border:1px solid #d3e1db;border-radius:8px}
+.summaryFields input,.noteField textarea{width:100%;margin-top:6px}
+.noteField{margin-top:14px}
+.noteField small{font-weight:400;margin-left:6px}
+.noteField textarea{resize:none;line-height:1.65}
+.noteField textarea:focus,.projectChoice select:focus{outline:2px solid #5abea3;outline-offset:1px}
+.groupHint{margin:14px 0;font-size:13px;color:#506b60}
+.projectChoice,.memberRow,.reviewRow{display:grid;align-items:center;gap:12px;padding:12px 16px}
+.projectChoice+.projectChoice,.memberRow+.memberRow,.reviewRow+.reviewRow{border-top:1px solid #e8eeeb}
+.chosen{background:#f0f8f4}
+.projectChoice{grid-template-columns:minmax(0,1fr) 100px}
+.projectChoice.fromWsl{grid-template-columns:minmax(0,1fr) 100px 100px}
+.projectChoice>.wslReason{color:#945226;grid-column:1/-1;text-align:left}
+.wslFilters{display:flex;align-items:center;gap:5px;padding:11px 0}
+.wslFilters button{font-size:13px;padding:6px 12px;color:var(--muted)}
+.wslFilters button[aria-pressed=true]{background:#dfefe8;color:var(--green);font-weight:600}
+.wslFilters small{margin-left:10px}
+.wslDialog{max-width:92vw;width:526px;max-height:92vh;color:inherit;padding:22px 26px;border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 68px #09221b38}
+.wslDialog::backdrop{background:#0b25216b}
+.wslDialog h2{font-size:19px}
+.wslDialog p{margin:13px 0;font-size:13px;line-height:1.65;color:#50665f}
+.wslPath{background:#f0f7f4;border-radius:9px;padding:10px 14px;margin-top:14px;overflow-wrap:anywhere}
+.wslPath .outPath,.wslTarget .outPath{color:#53665f;margin-top:3px}
+.wslTarget{display:flex;gap:14px;align-items:center;padding:9px 4px;border-top:1px solid var(--line);font-size:13px}
+.wslTarget .agent{width:117px;flex:none}
+.wslTarget small{display:block}
+.wslTarget>div{min-width:0}
+.wslTarget summary{cursor:pointer;font-size:12px;color:var(--green)}
+.wslDialog .actions{margin-top:14px}
+.projectChoice label{display:grid;align-items:center;gap:14px;grid-template-columns:16px 114px minmax(0,1fr);cursor:pointer}
+.projectChoice>small{text-align:center}
+.projectChoice select{font-size:13px;padding:6px}
+.projectInfo{min-width:0;font-size:13px}
+.projectInfo strong,.projectInfo small,.projectInfo>div{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.projectInfo strong{font-weight:600}
+.projectInfo>div{color:#63716b;font-size:12px;user-select:text}
+.memberRow{grid-template-columns:114px minmax(0,1fr) 55px 85px 56px}
+.memberRow label{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+.memberRow .soft{width:100%;padding:7px}
+.reviewRow{grid-template-columns:114px minmax(0,1fr) auto}
+.reviewPaper .groupHint{margin:16px}
+.reviewRow.saved{grid-template-columns:114px minmax(0,1fr) auto auto}
+.reviewRow summary{font-size:12px;color:#526a62;cursor:pointer}
+.outPath{white-space:normal;overflow-wrap:anywhere;font-size:12px;user-select:text}
+.groups article p{user-select:text}
+.tag{display:inline-block;padding:4px 8px;background:#fff1e8;color:#913e16;border-radius:7px}
+.tag.verified{background:#e6f4e9;color:#326c53}
+.tag.new,.tag.recover{background:#e7f1fc;color:#30577a}
+.doc{background:#f5faf7;border-bottom:1px solid var(--line);font-size:13px}
+.doc summary{cursor:pointer;overflow-wrap:anywhere;padding:12px 16px;font-weight:600;color:var(--green)}
+.doc p{white-space:pre-wrap;overflow-wrap:anywhere;padding:2px 18px 18px;line-height:1.8;user-select:text}
+@media(max-height:610px){.summaryFields{margin-top:10px}.groupHint,.noteField{margin:9px 0}.noteField textarea{height:54px}.projectChoice,.memberRow{padding:9px 14px}.groups .privacy{padding:12px 8px}}

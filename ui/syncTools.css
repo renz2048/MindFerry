@@ -1,0 +1,23 @@
+.syncBody .nativeRow{padding:14px 18px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;font-size:13px}
+.syncLine,.extensionBar,.extensionTargets,.extensionTargets label{display:flex;align-items:center;gap:10px}
+.syncLine{justify-content:space-between}
+.syncLine small,.extensionChoice small{display:block}
+.syncLine .tag{flex:none}
+.syncBody summary{cursor:pointer;color:var(--green)}
+.syncBody .outPath{margin-top:6px;color:var(--muted)}
+.forkChoice{margin-top:12px;padding:14px;border-radius:9px;background:#fff5e9;color:#704025}
+.forkChoice .actions{margin-top:12px}
+.forkCompare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.forkCompare>div{max-height:170px;overflow:auto;white-space:pre-wrap;padding:10px;background:white;border-radius:7px;user-select:text}
+.forkCompare p{margin-top:5px}
+.extensionBar{margin:14px 0}
+.extensionBar select,.extensionBar input{min-width:0;flex:1;border:1px solid var(--line);border-radius:8px;padding:8px;color:inherit;background:white;font:inherit;font-size:13px}
+.extensionTargets{flex-wrap:wrap;font-size:13px;margin-bottom:12px;max-height:85px;overflow:auto;overflow-wrap:anywhere}
+.extensionTargets label{gap:6px;cursor:pointer}
+.extensionCount{background:#eef6f2;color:var(--green);font-size:13px;padding:12px 16px}
+.extensionChoice{display:grid;grid-template-columns:18px 60px minmax(0,1fr) auto;gap:10px;align-items:center;border-bottom:1px solid var(--line);font-size:13px;padding:10px 16px;overflow-wrap:anywhere;cursor:pointer}
+.extensionChoice:hover{background:#f3f8f5}
+.extensionChoice>b{color:var(--green)}
+.groups header h1{margin-right:auto}
+.groups .groupFooter .primary{padding:10px 16px}
+@media(max-width:1000px){.groups header{gap:5px}.groups header button{padding:8px}.groups header h1{font-size:19px}.groupFooter .soft{padding:8px}.groupFooter small{max-width:250px}}

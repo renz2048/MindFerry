@@ -49,8 +49,12 @@ def dispatch(request, home):
     from .transfer import INDEX, apply, checked_ids, make_plan, pending, project_id, running
     if request["origin"] != "zcode":
         raise ValueError("远程设备仅支持从 ZCode 同步到 Codex。")
-    with database(home / ".zcode" / INDEX["zcode"]) as db:
-        item = next(devices.projects(db, home / ".zcode", request["remoteId"]), None)
+    if str(request["remoteId"]).startswith("wsl-"):
+        from . import catalog
+        item = next(catalog.extra_wsl_projects(home, request["remoteId"]), None)
+    else:
+        with database(home / ".zcode" / INDEX["zcode"]) as db:
+            item = next(devices.projects(db, home / ".zcode", request["remoteId"]), None)
     if not item or item["path"] != request["path"]:
         raise ValueError("远程项目已变化，请刷新列表。")
     if not item["connected"]:

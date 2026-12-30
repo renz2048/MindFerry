@@ -61,17 +61,33 @@ fn finish_update(install: bool) -> Result<(), String> {
 
 fn invoke_adapter(request: Value) -> Result<Value, String> {
     let action = request["action"].as_str().ok_or("缺少操作")?;
-    if !matches!(action, "projects" | "inspect" | "preview" | "confirm") {
+    if !matches!(
+        action,
+        "projects" | "inspect" | "preview" | "confirm" | "groups"
+    ) {
         return Err("不支持的操作".into());
     }
-    let _guard = if action == "confirm" {
+    let group_write = action == "groups"
+        && matches!(
+            request["op"].as_str(),
+            Some(
+                "save"
+                    | "confirm"
+                    | "delete"
+                    | "wslConfirm"
+                    | "nativeConfirm"
+                    | "extensionConfirm"
+                    | "extensions"
+            )
+        );
+    let _guard = if action == "confirm" || group_write {
         Some(IMPORT.try_lock().map_err(|_| "已有导入任务进行中")?)
     } else {
         None
     };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let sidecar = exe.with_file_name(format!("mindferry-adapter{}", std::env::consts::EXE_SUFFIX));
-    let mut cmd = if sidecar.is_file() {
+    let mut cmd = if !cfg!(feature = "dev-adapter") && sidecar.is_file() {
         Command::new(sidecar)
     } else {
         let adapter = exe.with_file_name("MindFerry.pyz");

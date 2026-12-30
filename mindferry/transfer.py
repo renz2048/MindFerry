@@ -22,16 +22,16 @@ INDEX = {"codex": "state_5.sqlite", "zcode": "v2/tasks-index.sqlite"}
 
 
 def running(target):
+    clients = {"codex": {"codex", "chatgpt"}, "zcode": {"zcode", "zcode-runtime-host"},
+               "dsh": {"deepseek harness", "dsh", "deepseek-harness"}, "workbuddy": {"workbuddy"}}
+    names = clients[target]
     if sys.platform in ("darwin", "linux"):
-        names = {"codex", "chatgpt"} if target == "codex" else {"zcode", "zcode-runtime-host"}
         result = subprocess.run(["/bin/ps", "-A", "-o", "comm="], capture_output=True,
                                 check=True, timeout=15, text=True, errors="replace")
         return any(Path(line.strip()).name.casefold() in names for line in result.stdout.splitlines())
     if sys.platform != "win32":
         raise RuntimeError("当前平台不支持原生导入")
-    names = {(target + ".exe").encode()}
-    if target == "codex":
-        names.add(b"chatgpt.exe")
+    names = {(name + ".exe").encode() for name in names}
     result = subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "tasklist.exe"),
                              "/FO", "CSV", "/NH"], capture_output=True, check=True, timeout=15,
                             creationflags=subprocess.CREATE_NO_WINDOW)
@@ -145,7 +145,7 @@ def pending(db, target, entries):
     for entry in entries:
         if target == "codex":
             row = db.execute("SELECT archived,rollout_path FROM threads WHERE id=?", (entry["id"],)).fetchone()
-            if row and (row[0] or not Path(row[1]).is_file()):
+            if row and (row[0] or not row[1] or not Path(row[1]).is_file()):
                 raise ValueError("相同快照已归档或文件缺失，请先在 Codex 中检查")
         else:
             row = db.execute("SELECT archived,deleted,cli_deleted FROM tasks WHERE task_id=?",
@@ -280,6 +280,9 @@ def apply(bridge, plan, *, desktop=True, expected=None):
 
 
 def dispatch(request, home=None):
+    if request.get("action") == "groups":
+        from . import groups
+        return groups.dispatch(request, Path(home or Path.home()))
     origin = request["origin"]
     target = OTHER[origin]
     action = request["action"]
@@ -290,6 +293,9 @@ def dispatch(request, home=None):
     base = Bridge(home, home=home)
     available = projects(base, origin, include_remote=action == "projects")
     if action == "projects":
+        if origin == "zcode":
+            from . import catalog
+            available.extend(catalog.extra_wsl_projects(home))
         return available
     item = next((item for item in available if not item.get("remoteId")
                  and item["path"] == request["path"]), None)

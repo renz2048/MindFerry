@@ -10,7 +10,22 @@ from .sources import Chat, Source, database, zcode_memories, zcode_messages
 from .transfer import checked_ids, describe, project_id, pending, apply
 
 
-def export_project(root, path, source):
+def inventory(root, source):
+    """Read only project registration in the selected WSL account."""
+    with database(root / "v2/tasks-index.sqlite") as db:
+        rows = db.execute("""SELECT p.project_id,p.host_id,p.name,r.root_path,
+                 (SELECT count(*) FROM tasks t WHERE t.project_id=p.project_id
+                  AND t.host_id=p.host_id AND t.workspace_path=r.root_path
+                  AND t.provider IS NOT NULL AND coalesce(t.deleted,0)=0
+                  AND coalesce(t.archived,0)=0 AND coalesce(t.cli_deleted,0)=0)
+                 FROM projects p JOIN project_roots r USING(project_id)
+                 WHERE p.deleted=0 AND p.host_id IN (?, 'local')
+                 ORDER BY p.position,r.position""", (source["host"],))
+        return dict(projects=[dict(project=p, host=h, name=n, path=r, count=c)
+                              for p, h, n, r, c in rows])
+
+
+def export_project(root, path, source, group=False):
     """Only consider workspace keys attested by this project's own index."""
     data = Source()
     pid, host = source["project"], source["host"]
@@ -24,7 +39,7 @@ def export_project(root, path, source):
             raise ValueError("无法唯一匹配设备上的项目，请在 ZCode 刷新远程项目。")
         pid, host = candidates[0]
         records = list(tasks.execute("""SELECT task_id,title,workspace_key,workspace_identity,
-                        archived,deleted,cli_deleted FROM tasks
+                        archived,deleted,cli_deleted,provider,task_status FROM tasks
                     WHERE project_id=? AND host_id=? AND workspace_path=?""", (pid, host, path)))
     keys = set()
     visible = {}
@@ -32,6 +47,8 @@ def export_project(root, path, source):
         key = record["workspace_identity"] or record["workspace_key"]
         if key and (key == path or (key.startswith("remote:") and key.endswith(":" + path))):
             keys.add(key)
+        if group and (not record["provider"] or record["task_status"] != "completed"):
+            continue
         if not (record["archived"] or record["deleted"] or record["cli_deleted"]):
             visible[record["task_id"]] = record
     if not keys:
@@ -53,12 +70,19 @@ def export_project(root, path, source):
                 except (KeyError, ValueError):
                     data.warnings.append("已跳过回退边界无法识别的会话。")
                     continue
+                if group and messages and (messages[0][0] != "用户" or messages[-1][0] != "助手"
+                        or (record["title"] or "").startswith("来自 ")
+                        or any("【MindFerry 导入记录】" in text for _, text in messages)):
+                    data.warnings.append("已跳过不完整的问答或旧导入。")
+                    continue
                 if messages:
                     data.chats.append(Chat(session["id"], session["time_updated"], messages, record["title"]))
     data.sort()
     for index, key in enumerate(sorted(keys)):
         try:
             for name, body in zcode_memories(root, key).items():
+                if group and name.casefold() == "memory.md":
+                    continue
                 label = name if len(keys) == 1 else f"{index + 1} · {name}"
                 data.memories[label] = body
         except (OSError, ValueError):
@@ -77,8 +101,19 @@ def target_state(root, path, entries):
 def run(request):
     home = Path.home()
     path = request["path"]
+    if request["action"] == "inventory":
+        return inventory(home / ".zcode", request["source"])
+    if request["action"] == "extensions":
+        from . import extension_scan
+        project = request["source"]
+        rows = inventory(home / ".zcode", project)["projects"]
+        if not any(r["project"] == project["project"] and r["host"] == project["host"]
+                   and r["path"] == path for r in rows):
+            raise ValueError("无法确认设备项目")
+        items, _ = extension_scan.inventory(home, dict(agent="zcode", roots=[path]))
+        return dict(items=[dict(i, installable=False) for i in items])
     if request["action"] == "read":
-        return export_project(home / ".zcode", path, request["source"])
+        return export_project(home / ".zcode", path, request["source"], request.get("group", False))
     root = Path(os.environ.get("CODEX_HOME") or home / ".codex").expanduser().resolve()
     if not (root / "state_5.sqlite").is_file():
         raise ValueError("远端 Codex 尚未初始化，请先在该主机打开一次 Codex 项目。")
