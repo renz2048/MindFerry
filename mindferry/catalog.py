@@ -165,7 +165,8 @@ def wsl_sources(home, warnings):
                 continue
             host, pid = row["host_id"], row["remote_project_id"]
             _, cached = profiles.setdefault(host, (target, {}))
-            cached[pid, path] = dict(host=host, project=pid, path=path, count=None, name=row["cached_name"])
+            cached[pid, path] = dict(host=host, project=pid, path=path, count=None, name=row["cached_name"],
+                                     remoteId=key(host, row["entry_id"], path))
     if not profiles:
         return {}
     try:
@@ -203,6 +204,7 @@ def wsl_sources(home, warnings):
             name = row["name"] or cached.get(pair, {}).get("name") or PurePosixPath(path).name or "WSL"
             view = dict(id=pid, agent="zcode", wsl=True, name=redact(name), roots=[path],
                         cached=pair in cached,
+                        remoteId=cached.get(pair, {}).get("remoteId") or "wsl-" + pid,
                         scope=scope, count=row["count"], readable=True, connected=bool(dest),
                         destination=dest, reason="" if dest else
                         ("Windows 无法访问该 WSL 目录" if pair in live else reason))
@@ -217,13 +219,17 @@ def wsl_source(home, pid):
     return pair
 
 
-def extra_wsl_projects(home, only=None):
+def extra_wsl_projects(home, only=None, available=None):
     """Existing cached entries retain their legacy IDs for snapshot deduplication."""
     for pid, (view, machine) in wsl_sources(home, []).items():
         rid = "wsl-" + pid
+        if available is not None and view["cached"]:
+            for entry in available:
+                if entry.get("remoteId") == view["remoteId"] and view["connected"]:
+                    entry["continueId"] = pid
         if only and only != rid or not only and view["cached"]:
             continue
-        item = dict(remoteId=rid, kind="wsl", mode="wsl", device=machine["device"],
+        item = dict(remoteId=rid, kind="wsl", mode="wsl", device=machine["device"], continueId=pid,
                     path=machine["path"], name=view["name"], targetName="ZCode-wsl-" + view["name"],
                     connected=view["connected"], destination=view["destination"], reason=view["reason"])
         if only:
@@ -296,12 +302,12 @@ def conversation(member, tid, title, messages):
     return dict(item, nativeId=tid, messages=parts, revision=key(item["title"], parts))
 
 
-def inspect(home, member):
+def inspect(home, member, *, chats_only=False):
     agent = member["agent"]
     if member.get("wsl"):
         _, machine = wsl_source(home, member["id"])
-        data = transport.exchange(machine, "read", group=True)
-        items = [conversation(member["id"], c["id"], c["title"], c["messages"])
+        data = transport.exchange(machine, "read", group=True, chats_only=chats_only)
+        items = [dict(conversation(member["id"], c["id"], c["title"], c["messages"]), stamp=c.get("stamp"))
                  for c in data["chats"]]
         items.extend(record(member["id"], "memory", m["id"], m["title"], m["text"])
                      for m in data["memories"])
@@ -351,6 +357,8 @@ def inspect(home, member):
             skipped += 1
     if skipped:
         warnings.append(f"{skipped} 条会话未纳入，可能为旧导入、格式不支持或完成证据不足")
+    if chats_only:
+        return dict(items=items, warnings=warnings)
     try:
         if agent == "codex":
             memories = sources.codex_memories(root, eligible)

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import './style.css'
 import { Settings } from './Settings.jsx'
-import { Groups } from './Groups.jsx'
+import { Groups, WslProject } from './Groups.jsx'
 
 const names = { codex: 'Codex', zcode: 'ZCode' }
 const icons = {
@@ -32,7 +32,7 @@ function Agent({ name }) {
 }
 
 const modes = {
-  wsl: ['本地项目 · WSL', 'Codex 将通过 Windows 的 WSL 路径使用原目录。使用项目时请保持发行版运行。'],
+  wsl: ['WSL 原目录', '单次导入使用 WSL 原目录，需保持发行版运行。要在本机磁盘上工作并继续会话，请选择「在 Codex 本机接续」。'],
   bind: ['本地项目 · Docker 挂载', 'Codex 将使用容器绑定的本机目录，修改会反映到挂载的文件中。'],
   remote: ['远程项目 · SSH', 'Codex 将使用远程主机和原目录。首次连接可能需要在 Codex 配置 SSH 登录。不会复制凭据。']
 }
@@ -46,7 +46,7 @@ function ProjectIcon({ project }) {
   </svg>
 }
 
-function DeviceDetails({ project, detail, busy, onRead }) {
+function DeviceDetails({ project, detail, busy, onRead, onContinue }) {
   const [type, description] = modes[project.mode]
   return <section className="devicePanel">
     <div className="deviceHeader"><ProjectIcon project={project}/><b>{project.device}</b>
@@ -59,6 +59,8 @@ function DeviceDetails({ project, detail, busy, onRead }) {
         <dd>{project.mode === 'remote' ? project.device : project.destination}</dd></>}
     </dl>
     <p>{project.connected ? description : project.reason}</p>
+    {project.connected && project.continueId && <button className="primary" disabled={busy}
+      onClick={onContinue}>在 Codex 本机接续<Icon name="arrow"/></button>}
     {detail.revision && <div className="deviceRead">
       <button className="soft" disabled={busy} onClick={onRead}><Icon name="chat"/>
         {detail.loaded ? '返回会话和记忆' : busy ? '正在读取…' : '读取会话和记忆'}</button>
@@ -85,6 +87,9 @@ function SingleImport({ onGroups }) {
   const [error, setError] = useState('')
   const [modal, setModal] = useState(null)
   const [result, setResult] = useState(null)
+  const [wsl, setWsl] = useState(null)
+  const send = (op, args) => request({ action: 'groups', op, ...args })
+  const continueLocal = () => perform(async () => setWsl(await send('wslPreview', { source: project.continueId })))
   const target = origin === 'codex' ? 'zcode' : 'codex'
   const total = selected.chats.length + selected.memories.length
   const visible = detail[tab].filter(x => x.title.toLowerCase().includes(search.trim().toLowerCase()))
@@ -128,10 +133,10 @@ function SingleImport({ onGroups }) {
   }
   useEffect(() => { refresh() }, [])
   useEffect(() => {
-    const close = event => { if (event.key === 'Escape' && !busy) { setModal(null); setResult(null); setError('') } }
+    const close = event => { if (event.key === 'Escape' && !busy && !wsl) { setModal(null); setResult(null); setError('') } }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
-  }, [busy])
+  }, [busy, wsl])
   function toggle(ids, checked) {
     if (busy || modal) return
     const picked = new Set(selected[tab])
@@ -165,7 +170,7 @@ function SingleImport({ onGroups }) {
             <small className="deviceName">{p.connected ? p.device : (p.containerRunning ? '无可用挂载 · ' : '未连接 · ') + p.device}</small>}</span></button>)}
         {!projects.length && <p>{busy ? '正在读取…' : '没有可用的项目'}</p>}
       </nav>
-      <Settings blocked={busy || !!modal || !!result || total > 0} onInstall={setInstalling}/>
+      <Settings blocked={busy || !!modal || !!result || !!wsl || total > 0} onInstall={setInstalling}/>
       <div className="privacy"><Icon name="shield" />确认后才写入</div>
     </aside>
     <main>
@@ -190,7 +195,7 @@ function SingleImport({ onGroups }) {
         </div>
         {detail.warnings.length > 0 && <div className="error">{detail.warnings.join(' · ')}</div>}
         {project.remoteId && showDevice ?
-          <DeviceDetails project={project} detail={detail} busy={busy} onRead={readDevice}/> :
+          <DeviceDetails project={project} detail={detail} busy={busy || installing} onRead={readDevice} onContinue={continueLocal}/> :
         <section className="panels">
           <div className="items">
             <div className="tabs">{['chats', 'memories'].map(key =>
@@ -232,10 +237,12 @@ function SingleImport({ onGroups }) {
             <small>{total ? '先预览导入清单，确认后才会写入。' : detail.exists ? '项目已关联，勾选会话或记忆即可继续。' : '不勾选内容时，仅关联原项目目录。'}</small>
           </div>}
           <button className="primary" disabled={installing || busy || !ready || (!total && detail.exists)}
-            onClick={preview}>{busy ? '正在处理…' : action}<Icon name="arrow" /></button>
+            onClick={preview}>{busy ? '正在处理…' : project.mode === 'wsl' && !total ? '仅关联 WSL 原目录' : action}<Icon name="arrow" /></button>
         </footer>
       </>}
     </main>
+    {wsl && <WslProject plan={wsl} busy={busy || installing} send={send} run={perform} error={error}
+      onCancel={() => { setWsl(null); setError('') }} onDone={() => { setWsl(null); refresh() }}/>}
     {(modal || result) && <div className="overlay"><div className="dialog" role="dialog" aria-modal="true">
       {modal ? <>
         <h2>确认同步到 {names[target]}</h2>

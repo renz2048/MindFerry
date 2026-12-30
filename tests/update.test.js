@@ -63,6 +63,26 @@ test('failed verification never installs', async () => {
   assert.ok(!calls.some(([name]) => name === 'finish_update'))
 })
 
+test('download reports progress and recovery, and a late message cannot hide a failure', async () => {
+  const messages = []
+  let report
+  const control = updateController({ getItem: () => null }, async (command, args, progress) => {
+    if (command === 'check_update') return '1.2.3'
+    if (command === 'download_update') {
+      report = progress
+      progress({ received: 5, total: 10, retry: 0 })
+      progress({ received: 5, total: 10, retry: 1 })
+      throw new Error('下载中断')
+    }
+    assert.fail('an incomplete update must not be installed')
+  }, state => messages.push(state.message), () => true)
+  await control.run('auto')
+  assert.ok(messages.some(text => text.includes('50%')))
+  assert.ok(messages.some(text => text.includes('重试')))
+  report({ received: 10, total: 10, retry: 0 })
+  assert.match(control.snapshot().message, /下载中断/)
+})
+
 test('no background installation when a transfer is in progress', async () => {
   const calls = []
   const control = updateController({ getItem: () => null }, async command => {

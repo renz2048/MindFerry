@@ -1,6 +1,6 @@
 {
   "productName": "MindFerry",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "identifier": "com.mindferry.desktop",
   "build": {
     "frontendDist": "../dist",

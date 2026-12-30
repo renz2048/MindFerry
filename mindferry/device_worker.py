@@ -25,7 +25,7 @@ def inventory(root, source):
                               for p, h, n, r, c in rows])
 
 
-def export_project(root, path, source, group=False):
+def export_project(root, path, source, group=False, chats_only=False):
     """Only consider workspace keys attested by this project's own index."""
     data = Source()
     pid, host = source["project"], source["host"]
@@ -78,6 +78,8 @@ def export_project(root, path, source, group=False):
                 if messages:
                     data.chats.append(Chat(session["id"], session["time_updated"], messages, record["title"]))
     data.sort()
+    if chats_only:
+        return describe(data)
     for index, key in enumerate(sorted(keys)):
         try:
             for name, body in zcode_memories(root, key).items():
@@ -113,7 +115,8 @@ def run(request):
         items, _ = extension_scan.inventory(home, dict(agent="zcode", roots=[path]))
         return dict(items=[dict(i, installable=False) for i in items])
     if request["action"] == "read":
-        return export_project(home / ".zcode", path, request["source"], request.get("group", False))
+        return export_project(home / ".zcode", path, request["source"], request.get("group", False),
+                              request.get("chats_only", False))
     root = Path(os.environ.get("CODEX_HOME") or home / ".codex").expanduser().resolve()
     if not (root / "state_5.sqlite").is_file():
         raise ValueError("远端 Codex 尚未初始化，请先在该主机打开一次 Codex 项目。")

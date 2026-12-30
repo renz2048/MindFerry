@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { version } from '../src-tauri/tauri.conf.json'
 import { updateController } from './update.js'
+
+function invokeUpdater(command, args, onProgress) {
+  return invoke(command, onProgress ? { ...args, progress: new Channel(onProgress) } : args)
+}
 
 export function Settings({ blocked, onInstall }) {
   const dialog = useRef(null)
@@ -11,7 +15,7 @@ export function Settings({ blocked, onInstall }) {
   const [control] = useState(() => updateController({
     getItem: key => localStorage.getItem(key),
     setItem: (key, value) => localStorage.setItem(key, value)
-  }, invoke, setLatest, () => safe.current))
+  }, invokeUpdater, setLatest, () => safe.current))
   const state = latest || control.snapshot()
   const installing = state.phase === 'installing'
   const locked = !['idle', 'available', 'error'].includes(state.phase)

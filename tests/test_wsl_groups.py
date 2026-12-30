@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mindferry import transfer
+from mindferry.bridge import Bridge
 from tests import test_device_content as fixture
 
 
@@ -41,6 +42,227 @@ class WslGroups(unittest.TestCase):
     def confirm(self, plan, *agents):
         return self.call("wslConfirm", source=plan["source"],
                          targets={r["agent"]: r["token"] for r in plan["targets"] if r["agent"] in agents})
+
+    def local_preview(self, destination=None):
+        with closing(sqlite3.connect(self.source / "v2/tasks-index.sqlite")) as db, db:
+            db.execute("UPDATE tasks SET provider='glm',task_status='completed' WHERE task_id='ok'")
+        plan = self.preview()
+        return self.call("wslContext", source=plan["source"], destination=destination or plan["local"]["destination"])
+
+    def resume(self, plan, **changes):
+        req = dict(source=plan["source"], destination=plan["destination"], token=plan["token"],
+                   selections=[dict(id=c["id"], revision=c["revision"]) for c in plan["items"]])
+        return self.call("wslContinue", **(req | changes))
+
+    def test_copy_register_and_continue_on_local_codex_with_incremental_retry(self):
+        (self.project / ".git").mkdir()
+        (self.project / ".git/HEAD").write_bytes(b"ref: refs/heads/main")
+        (self.project / "docs").mkdir()
+        (self.project / "docs/介绍.md").write_bytes(b"first")
+        plan = self.local_preview()
+        dest = Path(plan["destination"])
+        self.assertEqual(dest, self.home / "Projects" / "O'Brien & 中文")
+        self.assertEqual(plan["files"]["count"], 2)
+        self.assertEqual(plan["state"], "new")
+        self.assertEqual([c["nativeId"] for c in plan["items"]], ["ok"])
+        self.assertNotIn("NEVER_COPY", str(plan))
+        self.assertFalse(dest.exists())
+        self.assertFalse(self.sidebar()["project-order"])
+        self.assertFalse(self.call("list")["groups"])
+        result = self.resume(plan)
+        self.assertEqual(result["written"], 1)
+        self.assertTrue(result["copied"])
+        self.assertTrue(Path(result["backup"]).is_dir())
+        self.assertEqual((dest / "docs/介绍.md").read_bytes(), b"first")
+        self.assertEqual((dest / ".git/HEAD").read_bytes(), b"ref: refs/heads/main")
+        pid, = self.sidebar()["project-order"]
+        self.assertEqual(self.sidebar()["local-projects"][pid]["rootPaths"], [str(dest)])
+        tid, = self.sidebar()["thread-project-assignments"]
+        self.assertEqual(self.sidebar()["thread-project-assignments"][tid]["projectId"], pid)
+        bridge = Bridge(dest, home=self.home)
+        chat, = bridge.read_source("codex").chats
+        self.assertIn("回答 ok", str(chat.messages))
+        self.assertNotIn("NEVER_COPY", str(chat.messages))
+        self.assertFalse(self.bridge.read_source("codex").chats)
+        (dest / "docs/介绍.md").write_bytes(b"local")
+        again = self.local_preview()
+        self.assertEqual(again["state"], "exists")
+        self.assertFalse(again["copy"])
+        self.assertEqual(self.resume(again)["written"], 0)
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            for i in (0,2):
+                db.execute("INSERT INTO message(id,session_id,sequence,data) SELECT ?,session_id,?,data FROM message WHERE id=?",
+                           ("extra"+str(i), i+3, "ok"+str(i)))
+                db.execute("INSERT INTO part(message_id,session_id,sequence,data) VALUES(?,'ok',0,?)",
+                           ("extra"+str(i),json.dumps(dict(type="text",text="new"+str(i)))))
+        more = self.resume(self.local_preview())
+        self.assertEqual(more["written"], 1)
+        self.assertEqual(more["targets"][0]["added"], 1)
+        self.assertEqual(more["group"], result["group"])
+        self.assertEqual(len(self.call("list")["groups"]), 1)
+        self.assertEqual(self.sidebar()["project-order"], [pid])
+        self.assertEqual(list(self.sidebar()["thread-project-assignments"]), [tid])
+        self.assertIn("new2", str(bridge.read_source("codex").chats))
+        self.assertEqual((dest / "docs/介绍.md").read_bytes(), b"local")
+        self.assertEqual((self.project / "docs/介绍.md").read_bytes(), b"first")
+
+    def test_existing_folder_without_codex_project_and_existing_project_are_both_reused(self):
+        dest = self.home / "alternate" / "renamed"
+        dest.mkdir(parents=True)
+        (dest / "readme").write_bytes(b"local")
+        (self.project / "new.txt").write_bytes(b"WSL")
+        before = self.local_preview(str(dest))
+        self.assertFalse(before["copy"])
+        self.assertEqual(before["state"], "new")
+        first = self.resume(before)
+        self.assertEqual(first["written"], 1)
+        self.assertFalse((dest / "new.txt").exists())
+        self.assertEqual((dest / "readme").read_bytes(), b"local")
+        self.assertEqual(self.preview()["local"]["destination"], str(dest))
+        self.assertEqual(self.local_preview()["state"], "exists")
+
+    def test_already_registered_project_gets_the_conversation(self):
+        dest = self.home / "Projects" / "O'Brien & 中文"
+        dest.mkdir(parents=True)
+        transfer.apply(Bridge(dest, home=self.home), dict(target="codex", name="原名", entries=[], memory=""))
+        original = self.sidebar()["project-order"]
+        plan = self.local_preview()
+        self.assertEqual(plan["state"], "exists")
+        self.assertEqual(self.resume(plan)["written"], 1)
+        self.assertEqual(self.sidebar()["project-order"], original)
+        self.assertEqual(self.sidebar()["local-projects"][original[0]]["name"], "原名")
+
+    def test_legacy_import_entry_resolves_same_wsl_source_without_opening_history(self):
+        item, = self.sources()
+        listing = transfer.dispatch(dict(action="projects", origin="zcode"), self.home)
+        self.assertEqual(listing[0]["continueId"], item["id"])
+        self.assertNotIn("NEVER_COPY", str(listing))
+
+    def test_continue_reads_conversations_only_and_identifies_latest_by_time(self):
+        from mindferry import transport
+        with patch.object(transport, "exchange", wraps=transport.exchange) as transport_calls:
+            view = self.local_preview()
+            self.assertTrue(view["items"][0].get("stamp"))
+            self.resume(view)
+            reads = [c for c in transport_calls.call_args_list if c.args[1] == "read"]
+            self.assertTrue(reads and all(c.kwargs.get("chats_only") for c in reads))
+
+    def test_local_candidate_with_a_different_parent_requires_an_explicit_choice(self):
+        from mindferry import wsl_local
+        source, = self.sources()
+        source["roots"] = ["/home/dev/work/research"]
+        other = self.home / "GitHub/research"
+        other.mkdir(parents=True)
+        view = wsl_local.suggest(self.home, source)
+        self.assertEqual(view["destination"], "")
+        self.assertCountEqual(view["choices"], [str(other), str(self.home/"work/research")])
+
+    def test_project_only_must_be_explicit_and_does_not_create_a_thread(self):
+        plan = self.local_preview()
+        with self.assertRaises(ValueError):
+            self.resume(plan, selections=[])
+        with self.assertRaises(ValueError):
+            self.resume(plan, projectOnly=True)
+        self.assertFalse(self.sidebar()["project-order"])
+        result = self.resume(plan, projectOnly=True, selections=[])
+        self.assertTrue(result["copied"])
+        self.assertIsNone(result["group"])
+        self.assertEqual(len(self.sidebar()["project-order"]), 1)
+        self.assertFalse(self.sidebar()["thread-project-assignments"])
+
+    def test_snapshot_with_edited_history_requires_a_branch_decision(self):
+        first = self.resume(self.local_preview())
+        self.assertEqual(first["written"], 1)
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            db.execute("UPDATE part SET data=? WHERE message_id='ok2'", (json.dumps(dict(type="text",text="edited")),))
+        reply = self.resume(self.local_preview())
+        self.assertEqual(reply["written"], 0)
+        self.assertEqual(len(self.sidebar()["thread-project-assignments"]), 1)
+        conflict, = reply["review"]["conflicts"]
+        args = dict(reply["request"], resolutions={conflict["key"]: "fork"})
+        preview = self.call("nativePreview", **args)
+        self.assertEqual(self.call("nativeConfirm", **args, token=preview["token"])["written"], 1)
+        self.assertEqual(len(self.sidebar()["thread-project-assignments"]), 2)
+        self.assertEqual(self.resume(self.local_preview())["written"], 0)
+
+    def test_preexisting_group_is_reused_and_paused_direction_is_respected(self):
+        first = self.resume(self.local_preview())
+        group, = self.call("list")["groups"]
+        self.assertEqual(group["id"], first["group"])
+        group["members"][0]["role"] = "paused"
+        self.call("save", group=group["id"], name=group["name"], version=group["version"], members=group["members"])
+        with self.assertRaisesRegex(ValueError, "暂停"):
+            self.local_preview()
+        self.assertEqual(len(self.call("list")["groups"]), 1)
+
+    def test_known_project_id_and_new_destination_are_checked_independently(self):
+        dest = self.home / "Projects" / "O'Brien & 中文"
+        dest.mkdir(parents=True)
+        transfer.apply(Bridge(dest, home=self.home), dict(target="codex", name="原名", entries=[], memory=""))
+        dest.rmdir()
+        (self.project / "restore").write_bytes(b"project files")
+        plan = self.local_preview()
+        self.assertEqual(plan["state"], "exists")
+        self.assertTrue(plan["copy"])
+        self.assertEqual(self.resume(plan)["written"], 1)
+        self.assertEqual((dest / "restore").read_bytes(), b"project files")
+        self.assertEqual(len(self.sidebar()["project-order"]), 1)
+
+    def test_stale_approval_never_copies_or_writes_project(self):
+        plan = self.local_preview()
+        dest = Path(plan["destination"])
+        with self.assertRaises(ValueError):
+            self.resume(plan, destination=str(self.home / "other"))
+        with self.assertRaises(ValueError):
+            self.resume(plan, selections=[dict(id="bad", revision="bad")])
+        self.running.return_value = True
+        with self.assertRaisesRegex(ValueError, "退出"):
+            self.resume(plan)
+        self.running.return_value = False
+        (self.project / "new").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.resume(plan)
+        self.assertFalse(dest.exists())
+        plan = self.local_preview()
+        dest.mkdir(parents=True)
+        with self.assertRaises(ValueError):
+            self.resume(plan)
+        self.assertFalse(list(dest.iterdir()))
+        plan = self.local_preview()
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            db.execute("UPDATE part SET data=? WHERE message_id='ok2'", (json.dumps(dict(type="text",text="modified")),))
+        with self.assertRaises(ValueError):
+            self.resume(plan)
+        self.assertFalse(self.sidebar()["project-order"])
+        self.assertFalse(self.call("list")["groups"])
+
+    def test_local_mapping_respects_home_subtree_and_ambiguous_candidates(self):
+        from mindferry import wsl_local
+        source = self.sources()[0]
+        source["roots"] = ["/home/dev/srdcloud/example"]
+        self.assertEqual(wsl_local.suggest(self.home, source)["destination"], str(self.home/"srdcloud/example"))
+        for parent in ("first", "second"):
+            dest = self.home / parent / "example"
+            dest.mkdir(parents=True)
+            transfer.apply(Bridge(dest, home=self.home), dict(target="codex", name="renamed", entries=[], memory=""))
+        self.assertEqual(wsl_local.suggest(self.home, source)["destination"], "")
+        (self.home/"srdcloud/example").mkdir(parents=True)
+        self.assertEqual(wsl_local.suggest(self.home, source)["destination"], str(self.home/"srdcloud/example"))
+
+    def test_local_path_guards_and_failed_copy_leave_no_partial_project(self):
+        src, = self.sources()
+        for bad in ("relative", str(self.home), str(self.project), str(self.project / "recursive"),
+                    str(self.c / "projects"), str(self.home / "bad:name"), str(self.home / "NUL")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.call("wslContext", source=src["id"], destination=bad)
+        (self.project / "a").write_bytes(b"data")
+        plan = self.local_preview()
+        with patch("mindferry.wsl_local.shutil.copyfileobj", side_effect=OSError("disk full")):
+            with self.assertRaises((ValueError, OSError)):
+                self.resume(plan)
+        self.assertFalse(Path(plan["destination"]).exists())
+        self.assertFalse(self.sidebar()["project-order"])
+        self.assertFalse(self.call("list")["groups"])
 
     def test_dedupe_live_cache_and_show_local_only_root_without_opening_history(self):
         with closing(sqlite3.connect(self.source / "v2/tasks-index.sqlite")) as db, db:

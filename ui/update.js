@@ -21,7 +21,18 @@ export function updateController(storage, invoke, notify, canInstall) {
   }
   async function install(version, valid) {
     set({ phase: 'downloading', message: '正在下载并验证 v' + version + '…' })
-    await invoke('download_update', { version })
+    let active = true
+    try {
+      await invoke('download_update', { version }, ({ received, total, retry }) => {
+        if (!active) return
+        const amount = total ? Math.floor(100 * received / total) + '%' : (received / 1048576).toFixed(1) + ' MiB'
+        const message = retry ? `下载中断，已收到 ${amount}，正在第 ${retry} 次重试…`
+          : received === total ? `正在验证 v${version} 的签名…` : `正在下载 v${version}，已收到 ${amount}`
+        set({ message })
+      })
+    } finally {
+      active = false
+    }
     if (!valid() || !canInstall()) {
       await invoke('finish_update', { install: false })
       set({ phase: 'available', message: '发现新版本 v' + version + '，尚未安装。' })

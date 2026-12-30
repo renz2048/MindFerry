@@ -295,7 +295,7 @@ def dispatch(request, home=None):
     if action == "projects":
         if origin == "zcode":
             from . import catalog
-            available.extend(catalog.extra_wsl_projects(home))
+            available.extend(catalog.extra_wsl_projects(home, available=available))
         return available
     item = next((item for item in available if not item.get("remoteId")
                  and item["path"] == request["path"]), None)

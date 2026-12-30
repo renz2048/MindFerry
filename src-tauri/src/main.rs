@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod download;
 use serde_json::Value;
 use std::io::Write;
 #[cfg(windows)]
@@ -31,17 +32,21 @@ async fn check_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn download_update(version: String) -> Result<(), String> {
+async fn download_update(
+    version: String,
+    progress: tauri::ipc::Channel<Value>,
+) -> Result<(), String> {
     let update = STAGED
         .lock()
         .map_err(|e| e.to_string())?
         .take()
         .filter(|u| u.version == version)
         .ok_or("请重新检查更新")?;
-    let data = update
-        .download(|_, _| {}, || {})
-        .await
-        .map_err(|e| format!("下载或签名校验失败。{e}"))?;
+    let data = download::verified(&update, |received, total, retry| {
+        let _ = progress
+            .send(serde_json::json!({ "received": received, "total": total, "retry": retry }));
+    })
+    .await?;
     *DOWNLOADED.lock().map_err(|e| e.to_string())? = Some((update, data));
     Ok(())
 }
@@ -75,6 +80,7 @@ fn invoke_adapter(request: Value) -> Result<Value, String> {
                     | "confirm"
                     | "delete"
                     | "wslConfirm"
+                    | "wslContinue"
                     | "nativeConfirm"
                     | "extensionConfirm"
                     | "extensions"

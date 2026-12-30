@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Settings } from './Settings.jsx'
 import { Extensions, NativeReview } from './SyncTools.jsx'
+import { WslContinue } from './WslContinue.jsx'
 import './groups.css'
 
 const agents = { codex: 'Codex', zcode: 'ZCode', dsh: 'DSH', workbuddy: 'WorkBuddy' }
@@ -138,9 +139,10 @@ function Review({ group, rows, items = [], records, onRead, busy }) {
   </section>
 }
 
-function WslProject({ plan, busy, error, onCancel, onConfirm }) {
+export function WslProject({ plan, busy, error, onCancel, onConfirm, send, run, onDone }) {
   const dialog = useRef(null)
   const [checked, setChecked] = useState([])
+  const [shared, setShared] = useState(false)
   useEffect(() => {
     const element = dialog.current
     element.showModal()
@@ -149,8 +151,10 @@ function WslProject({ plan, busy, error, onCancel, onConfirm }) {
   const state = { new: '新增本机项目', exists: '目录已登记', blocked: '暂不可用', repair: '修复侧栏关联',
     registered: '登记成功', failed: '未完成' }
   const descriptions = { codex: '本机侧栏项目', dsh: '本机工作区', workbuddy: '本地工作空间，未关联团队' }
-  return <dialog ref={dialog} className="wslDialog" aria-labelledby="wsl-title"
+  return <dialog ref={dialog} className={'wslDialog' + (shared ? '' : ' localCodex')} aria-labelledby="wsl-title"
     onCancel={e => {e.preventDefault(); if (!busy) onCancel()}}>
+    {!shared ? <WslContinue {...{plan, busy, error, send, run, onCancel, onDone}}
+      onShared={onConfirm && (() => run(async () => setShared(true)))}/> : <>
     <h2 id="wsl-title">{plan.results ? '本机登记结果' : '同步 WSL 项目到本机'}</h2>
     <div className="wslPath"><strong>{plan.name}</strong><div className="outPath">{plan.destination}</div></div>
     <p>所有目标都将使用同一份 WSL 文件。请保持发行版运行。此次仅登记项目，不复制文件、会话或记忆。</p>
@@ -164,11 +168,13 @@ function WslProject({ plan, busy, error, onCancel, onConfirm }) {
     {!plan.results && <p>请完全退出勾选的本机客户端。登记前会备份目标索引，已有目录会跳过。</p>}
     {error && <div className="error" role="alert">{error}</div>}
     <div className="actions">
+      {!plan.results && <button className="soft" disabled={busy} onClick={() => run(async () => setShared(false))}>在 Codex 本机接续</button>}
       <button disabled={busy} onClick={onCancel}>{plan.results ? '完成' : '取消'}</button>
       {!plan.results && <button className="primary" disabled={busy || !checked.length}
         onClick={() => onConfirm(Object.fromEntries(plan.targets.filter(t => checked.includes(t.agent))
           .map(t => [t.agent, t.token])))}>{busy ? '正在同步…' : '确认同步'}</button>}
     </div>
+    </>}
   </dialog>
 }
 
@@ -335,7 +341,7 @@ export function Groups({ request, Brand, Icon, onImport }) {
       {editing && <EditGroup key={draft.id || 'new'} draft={draft} setDraft={setDraft} data={data} busy={locked}
         onSync={previewWsl}/>}
       {screen === 'wsl' && <>
-        <div className="groupHint">选择来源项目，再勾选需要登记该目录的本机客户端。登记后可在「管理成员」中加入同步组。</div>
+        <div className="groupHint">选择来源项目，在本机 Codex 继续会话。也可以只登记原 WSL 目录。</div>
         <section className="groupContent paper">
           {data.projects.filter(p => p.wsl).map(p =>
             <div key={p.id} className="projectChoice">
@@ -412,7 +418,7 @@ export function Groups({ request, Brand, Icon, onImport }) {
         </>}
         {['source', 'records', 'wsl'].includes(screen) && <>
           <div>{screen === 'source' ? '已选 ' + selections.length + ' 项来源内容' :
-            screen === 'wsl' ? '本机与 WSL 使用同一份项目文件' : '只显示当前成员的交接记录'}</div>
+            screen === 'wsl' ? '本机已有目录不会被覆盖' : '只显示当前成员的交接记录'}</div>
           <button className="primary" disabled={locked} onClick={() => {setSource(null);change('group')}}>返回同步组</button>
         </>}
         {screen === 'read' && <button className="primary" onClick={() => {setMaterial(null);change('records')}}>返回记录</button>}
@@ -432,6 +438,13 @@ export function Groups({ request, Brand, Icon, onImport }) {
       </footer>}
     </main>
     {wsl && <WslProject plan={wsl} busy={locked} error={error} onConfirm={syncWsl}
+      send={send} run={run} onDone={id => run(async () => {
+        const list = await send('list')
+        setData(list); setWsl(null)
+        if (id && !(editing && (group || draft.name || draft.members.length))) {
+          open(list.groups.find(g => g.id === id))
+        }
+      })}
       onCancel={() => {setWsl(null);setError('')}}/>}
     {deletion && <DeleteGroup group={group} preview={deletion} busy={locked} error={error}
       onCancel={() => {setDeletion(null); setError('')}} onConfirm={remove}/>}

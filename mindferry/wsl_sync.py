@@ -1,4 +1,4 @@
-"""Register a WSL folder on selected local clients without moving its files."""
+"""Route local Codex continuation and optional shared-folder registrations."""
 from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
@@ -177,6 +177,9 @@ def register(home, source, agent, expected):
 
 def dispatch(req, home):
     source, _ = catalog.wsl_source(home, req["source"])
+    if req["op"] in ("wslContext", "wslContinue"):
+        from . import wsl_continue
+        return wsl_continue.dispatch(req, home, source)
     rows = []
     for agent in STORES:
         try:
@@ -185,7 +188,13 @@ def dispatch(req, home):
             reason = str(exc) if type(exc) is ValueError else "无法读取本机项目索引，请检查客户端版本"
             rows.append(dict(agent=agent, state="blocked", reason=reason))
     if req["op"] == "wslPreview":
-        return dict(source=source["id"], name=source["name"], destination=source["destination"], targets=rows)
+        from . import wsl_local
+        try:
+            local = wsl_local.suggest(home, source)
+        except catalog.ERRORS:
+            local = dict(destination="", choices=[], error="无法读取本机 Codex 项目，请检查客户端是否已初始化")
+        return dict(source=source["id"], name=source["name"], destination=source["destination"],
+                    scope=source["scope"], local=local, targets=rows)
     choices = req.get("targets")
     if not isinstance(choices, dict) or not choices or not choices.keys() <= STORES.keys():
         raise ValueError("请选择有效的本机目标")

@@ -1,0 +1,24 @@
+.wslDialog.localCodex{width:min(640px,93vw);padding:20px 24px 0;max-height:93vh;font-size:13px}
+.localCodex .wslHeading,.wslOnly{display:flex;align-items:center;gap:9px}
+.localCodex .wslHeading{justify-content:space-between}
+.localCodex .wslPath{margin:12px 0;line-height:1.45}
+.wslDestination{display:block;font-weight:600;margin-top:16px}
+.wslDestination input{width:100%;display:block;margin-top:6px;font-weight:400;border:1px solid #c8d9d0;padding:9px 11px;border-radius:8px}
+.localCodex>.actions,.localCodex>.groupFooter{position:sticky;bottom:0;background:white;border-top:1px solid var(--line);padding:12px 0;margin-top:13px;height:auto}
+.localCodex>.actions button:first-child{margin-right:auto}
+.localCodex>.actions .primary:only-child{margin:0 0 0 auto}
+.localCodex .primary{padding:9px 17px}
+.localCodex summary{cursor:pointer;overflow-wrap:anywhere}
+.localCodex .wslSummary{margin:10px 0;overflow-wrap:anywhere}
+.wslSummary .outPath{color:#406054;margin:2px 0}
+.wslSummary details{color:#945226}
+.wslChats{margin:7px 0;overflow:auto;max-height:clamp(92px,24vh,245px);border:1px solid var(--line);border-radius:9px}
+.wslChats>div{padding:9px 11px;display:flex;align-items:flex-start;gap:9px}
+.wslChats>div+div,.wslOutcome{border-top:1px solid var(--line)}
+.wslChats details{min-width:0;flex:1}
+.wslChats details[open] summary{font-weight:600;color:var(--green)}
+.wslChats p,.wslOutcome{padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.wslChats details p{margin:6px 0 0;background:#f6f8f7}
+.wslOutcome>span{margin-left:12px;color:#496356}
+.wslOnly{margin:10px 0;cursor:pointer}
+.localCodex>.syncBody{max-height:50vh;overflow:auto}

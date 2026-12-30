@@ -112,7 +112,7 @@ def dispatch(req, home):
     op = req["op"]
     if op in ("deletePreview", "delete"):
         return remove_group(home, req)
-    if op in ("wslPreview", "wslConfirm"):
+    if op in ("wslPreview", "wslConfirm", "wslContext", "wslContinue"):
         from . import wsl_sync
         return wsl_sync.dispatch(req, home)
     if op in ("nativePreview", "nativeConfirm"):
@@ -149,7 +149,7 @@ def selected(home, group, projects, req):
         src = ref["source"]
         member = provider(group, projects, src)
         if src not in by_source:
-            rows = catalog.inspect(home, member)["items"]
+            rows = catalog.inspect(home, member, chats_only=req["op"] in ("nativePreview", "nativeConfirm"))["items"]
             by_source[src] = {row["id"]: row for row in rows}
         row = by_source[src].get(ref["id"])
         if not row or row["revision"] != ref["revision"] or row["id"] in documents:

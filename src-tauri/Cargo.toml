@@ -1,6 +1,6 @@
 [package]
 name = "mindferry"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 build = "build.rs"
 
@@ -11,6 +11,11 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde_json = "1"
 tauri-plugin-updater = "2.14.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [features]
 dev-adapter = []
