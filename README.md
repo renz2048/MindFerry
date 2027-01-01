@@ -1,6 +1,6 @@
 # MindFerry
 
-MindFerry 0.5.2 新增 MindHub 目录，支持跨电脑接续 Codex 项目会话和记忆。在 Windows 本机接续 ZCode 的 WSL 项目时，可选择保持 Codex 运行或退出后自动接续。
+MindFerry 0.5.3 支持通过 MindHub 跨电脑保存和导入 Codex 独立记忆，修复了 Windows 扩展路径和分段历史导致的会话漏读。独立记忆默认关闭，可在 MindHub 中勾选「同时保存独立记忆」。
 
 通过**项目同步组**，可在 Codex、ZCode、DSH、WorkBuddy 之间同步原生会话、按轮次追加、保留分支、交接材料和同步扩展。ZCode 的 WSL 实例可作为来源。左下角「单次导入」保留原有双端入口。
 
