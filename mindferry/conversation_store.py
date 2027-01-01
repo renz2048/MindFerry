@@ -238,6 +238,10 @@ def log_location(home, member, tid):
 
 def seal(home, member, tid):
     """Physical evidence prevents appending to changed or partially written logs."""
+    if member["agent"] == "codex":
+        with sources.database(home / ".codex/state_5.sqlite") as db:
+            if db.execute("SELECT 1 FROM threads WHERE id=? AND history_mode='paginated'", (tid,)).fetchone():
+                return "paginated"  # Readable, never append to a paginated history.
     if member["agent"] == "zcode":
         with sources.database(home / ".zcode/cli/db/db.sqlite") as db:
             pairs = [tuple(r) for r in db.execute("""SELECT m.id,m.sequence,m.data,p.sequence,p.data

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { version } from '../src-tauri/tauri.conf.json'
 import { updateController } from './update.js'
+import { HubSettings, useHubActive } from './MindHub.jsx'
 
 function invokeUpdater(command, args, onProgress) {
   return invoke(command, onProgress ? { ...args, progress: new Channel(onProgress) } : args)
@@ -10,7 +11,8 @@ function invokeUpdater(command, args, onProgress) {
 export function Settings({ blocked, onInstall }) {
   const dialog = useRef(null)
   const safe = useRef(false)
-  safe.current = !blocked
+  const hubActive = useHubActive()
+  safe.current = !blocked && !hubActive
   const [latest, setLatest] = useState(null)
   const [control] = useState(() => updateController({
     getItem: key => localStorage.getItem(key),
@@ -35,7 +37,7 @@ export function Settings({ blocked, onInstall }) {
       {['available','installed'].includes(state.phase) && <i aria-label="更新通知" />}
     </button>
     <dialog ref={dialog} className="about" aria-labelledby="about-title">
-      <div className="aboutHeader"><h2 id="about-title">关于</h2>
+      <div className="aboutHeader"><h2 id="about-title">设置与版本</h2>
         <button className="dismiss" aria-label="关闭" onClick={() => dialog.current.close()}>×</button>
       </div>
       <div className="aboutRow"><span>版本 <b>v{version}</b></span>
@@ -53,6 +55,7 @@ export function Settings({ blocked, onInstall }) {
         {state.phase === 'available' && <button className="primary" disabled={blocked}
           onClick={() => control.run('install')}>立即更新</button>}
       </div>}
+      <HubSettings disabled={blocked || installing} dismiss={() => dialog.current.close()}/>
     </dialog>
   </>
 }

@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import './style.css'
 import { Settings } from './Settings.jsx'
 import { Groups, WslProject } from './Groups.jsx'
+import { HubButton, MindHubProvider } from './MindHub.jsx'
 
 const names = { codex: 'Codex', zcode: 'ZCode' }
 const icons = {
@@ -170,6 +171,7 @@ function SingleImport({ onGroups }) {
             <small className="deviceName">{p.connected ? p.device : (p.containerRunning ? '无可用挂载 · ' : '未连接 · ') + p.device}</small>}</span></button>)}
         {!projects.length && <p>{busy ? '正在读取…' : '没有可用的项目'}</p>}
       </nav>
+      <HubButton Icon={Icon} disabled={busy || installing || !!modal || !!result || !!wsl || total > 0}/>
       <Settings blocked={busy || !!modal || !!result || !!wsl || total > 0} onInstall={setInstalling}/>
       <div className="privacy"><Icon name="shield" />确认后才写入</div>
     </aside>
@@ -276,4 +278,4 @@ function App() {
   return single ? <SingleImport onGroups={() => setSingle(false)} /> :
     <Groups request={request} Brand={Brand} Icon={Icon} onImport={() => setSingle(true)}/>
 }
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(<MindHubProvider request={request}><App /></MindHubProvider>)

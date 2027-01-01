@@ -110,12 +110,24 @@ def provider(group, projects, source):
 
 def dispatch(req, home):
     op = req["op"]
+    if op in ("hubSettings", "hubConfigure", "hubSave", "hubList", "hubRead", "hubPreview", "hubImport"):
+        from . import mindhub
+        return mindhub.dispatch(home, req)
+    if op == "wslStatus":
+        from . import transfer
+        return dict(running=transfer.running("codex"))
+    if op == "openCodexThread":
+        from . import codex_app
+        return codex_app.open_thread(home, req)
     if op in ("deletePreview", "delete"):
         return remove_group(home, req)
     if op in ("wslPreview", "wslConfirm", "wslContext", "wslContinue"):
         from . import wsl_sync
         return wsl_sync.dispatch(req, home)
     if op in ("nativePreview", "nativeConfirm"):
+        if "continuation" in req:
+            from . import wsl_continue
+            return wsl_continue.review(req, home)
         from . import native_sync
         return native_sync.exchange(home, req)
     if op in ("extensions", "extensionPreview", "extensionConfirm"):

@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parents[1]
 with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as target:
     for name in ("__init__", "bridge", "sources", "native", "sidebar", "devices", "remote", "transfer",
                  "transport", "device_worker", "groups", "catalog", "transcripts", "wsl_sync",
-                 "wsl_local", "wsl_continue",
+                 "wsl_local", "wsl_continue", "wsl_reader", "codex_app", "mindhub", "hub_import",
                  "sync_engine", "native_sync", "conversation_store", "extensions", "extension_scan"):
         path = root / "mindferry" / (name + ".py")
         target.write(path, path.relative_to(root))

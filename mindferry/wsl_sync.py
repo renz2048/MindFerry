@@ -10,7 +10,7 @@ import subprocess
 from . import catalog, sidebar, transfer
 from .bridge import Bridge, save
 from .native import dump, now, uid
-from .sources import canonical, database
+from .sources import canonical, database, normal_path
 
 
 STORES = {"codex": ".codex/state_5.sqlite", "dsh": ".dsh/storages/workspace.json",
@@ -26,7 +26,7 @@ def local_store(home, agent):
 
 def equivalent(a, b):
     def split(path):
-        text = str(path).replace("/", "\\")
+        text = normal_path(path).replace("/", "\\")
         if catalog.wsl_unc(text):
             host, _, tail = text[2:].partition("\\")
             distro, _, folder = tail.partition("\\")

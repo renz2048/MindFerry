@@ -1,0 +1,33 @@
+.hubLink small{margin-left:auto;color:#b5d3c7}
+.hubLink small.hubWarning{color:#ffc19d}
+.hubSettings{border-top:1px solid var(--line);margin-top:16px}
+.hubSettings .aboutRow{border:0}
+.hubSettingPath,.hubLine,.hubCheck{display:flex;align-items:center;gap:10px}
+.hubSettingPath,.hubLine{justify-content:space-between}
+.hubSettingPath{margin:10px 0}
+.hubSettingPath small,.mindHub p,.mindHub details,.mindHub .hubRow{overflow-wrap:anywhere;user-select:text}
+.hubSettingPath button,.hubLine button{flex:none}
+.mindHub{width:min(670px,94vw);max-height:92vh;color:inherit;padding:20px 24px;border:1px solid var(--line);
+  border-radius:16px;box-shadow:0 24px 68px #09221b38}
+.mindHub[open]{display:flex;flex-direction:column;overflow:hidden}
+.mindHub::backdrop{background:#0b25216b}
+.mindHub .aboutHeader{flex:none}
+.hubBody{overflow:auto;min-height:0;padding:2px 6px 2px 2px;scrollbar-width:thin}
+.hubSave{background:#eff6f2;border-radius:12px;padding:14px 16px}
+.mindHub p{font-size:13px;color:#496358;line-height:1.6;margin:11px 0}
+.mindHub label{font-size:13px;font-weight:600;cursor:pointer}
+.mindHub input[type=text]{min-width:0;width:100%;margin:6px 0;border:1px solid #c8d9d0;border-radius:8px;
+  padding:9px 11px;background:white;font-size:13px}
+.hubRow,.mindHub details{padding:10px 3px;border-top:1px solid var(--line);margin-top:6px}
+.hubRow small:last-child{display:block;margin-top:3px}
+.mindHub summary{cursor:pointer;font-size:13px}
+.mindHub summary b{color:var(--green)}
+.mindHub details p{white-space:pre-wrap}
+.mindHub .actions{margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}
+.hubCheck{margin-top:13px}
+.hubDoc{display:flex;align-items:flex-start;gap:8px;margin:6px 0 0;padding:7px 0 4px 15px;border-top:1px solid var(--line)}
+.hubDoc input{margin-top:3px}
+.hubDoc details{margin:0;padding:0;min-width:0;flex:1;border:0}
+.mindHub .primary{padding:9px 17px}
+.mindHub .error{flex:none}
+@media(max-height:590px){.mindHub{padding:13px 18px}.mindHub .aboutHeader{margin-bottom:5px}}

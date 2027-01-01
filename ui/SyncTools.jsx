@@ -4,13 +4,13 @@ import './syncTools.css'
 const names = { codex: 'Codex', zcode: 'ZCode', dsh: 'DSH', workbuddy: 'WorkBuddy' }
 const states = {
   new: '新建副本', append: '追加轮次', conflict: '分支待处理', skip: '已跳过', fork: '另建分支',
-  verified: '已核对', blocked: '已暂停', failed: '未完成', offline: '离线', recover: '补记回执', covered: '同批已包含'
+  verified: '已核对', blocked: '已暂停', failed: '未完成', offline: '离线', recover: '补记回执', covered: '同批已包含', waiting: '待退出'
 }
 const kinds = { skill: 'Skill', plugin: 'Plugin', bundle: 'Bundle', mcp: 'MCP' }
 const toggle = (arr, key) => arr.includes(key) ? arr.filter(i => i !== key) : arr.concat(key)
 const label = m => names[m.agent] + ' · ' + m.name + ' · ' + m.scope
 
-export function NativeReview({ group, plan, send, run, busy, back, finish, initial }) {
+export function NativeReview({ group, plan, send, run, busy, back, finish, initial, onSubmitted }) {
   const [result, setResult] = useState(initial)
   const [choices, setChoices] = useState({})
   const submitted = result.written !== undefined
@@ -22,7 +22,7 @@ export function NativeReview({ group, plan, send, run, busy, back, finish, initi
     setChoices(resolutions)
   })
   return <>
-    <div className="groupHint">{submitted ?
+    <div className="groupHint">{plan.continuation === 'live' ? '在线接续可另建分支，保留已有会话。' : submitted ?
       '已核对表示本机记录已回读。重启目标客户端后请检查会话入口和续聊效果。' :
       '请退出接收端。写入前会备份。DSH 与 WorkBuddy 为实验性支持，续聊可能触发日志上传、索引或记忆提取。'}</div>
     <section className="groupContent paper syncBody">
@@ -39,6 +39,7 @@ export function NativeReview({ group, plan, send, run, busy, back, finish, initi
             <span className={'tag ' + row.state}>{states[row.state]}{!submitted && row.added > 0 && ' · ' + row.added + ' 轮'}</span>
           </div>
           {row.reason && <p className="error">{row.reason}</p>}
+          {!!row.joinedReplies && <small>同一轮的多段答复按原顺序合并，保留全部可见文字。</small>}
           {row.backup && <details><summary>查看备份位置</summary><div className="outPath">{row.backup}</div></details>}
           {!submitted && conflict && <div className="forkChoice">
             <b>{conflict.reason}</b>　共同 {conflict.common} 轮，来源另有 {conflict.sourceExtra} 轮，目标另有 {conflict.targetExtra} 轮。
@@ -61,7 +62,9 @@ export function NativeReview({ group, plan, send, run, busy, back, finish, initi
       {submitted ? <button className="primary" disabled={busy} onClick={finish}>完成</button> :
         <button className="primary" disabled={busy || !result.writes || !!pending.length}
           onClick={() => run(async () => {
-            setResult(await send('nativeConfirm', { ...plan, resolutions: choices, token: result.token }))
+            const reply = await send('nativeConfirm', { ...plan, resolutions: choices, token: result.token })
+            if (onSubmitted) onSubmitted(reply)
+            else setResult(reply)
           })}>{busy ? '正在处理…' : '确认写入'}</button>}
     </footer>
   </>

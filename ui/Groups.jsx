@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Settings } from './Settings.jsx'
 import { Extensions, NativeReview } from './SyncTools.jsx'
 import { WslContinue } from './WslContinue.jsx'
+import { HubButton } from './MindHub.jsx'
 import './groups.css'
 
 const agents = { codex: 'Codex', zcode: 'ZCode', dsh: 'DSH', workbuddy: 'WorkBuddy' }
@@ -240,7 +241,7 @@ export function Groups({ request, Brand, Icon, onImport }) {
   const plan = { ...scope, targets, selections, note }
   const title = { edit: group ? '管理成员' : '创建项目同步组', group: group?.name, wsl: 'ZCode · WSL 项目',
     native: '原生会话同步', extensions: '扩展同步',
-    source: '选择来源内容', review: '核对交接计划', result: '交接结果', records: '交接记录', read: '本地交接材料' }
+    source: '选择来源内容', review: '预览交接文件', result: '交接文件生成结果', records: '交接记录', read: '本地交接材料' }
   function change(page) { setScreen(page); setError('') }
   function clear() { setChosen({}); setTargets([]); setNote(''); setSource(null); setReview(null) }
   function open(g) {
@@ -257,8 +258,8 @@ export function Groups({ request, Brand, Icon, onImport }) {
     open(list.groups.find(g => g.id === id) || list.groups[0])
   }
   useEffect(() => { run(() => refresh()) }, [])
-  function previewWsl(p) {
-    run(async () => setWsl(await send('wslPreview', { source: p.id })))
+  function previewWsl(p, picked) {
+    run(async () => setWsl({ ...await send('wslPreview', { source: p.id }), picked }))
   }
   function syncWsl(targets) {
     run(async () => {
@@ -292,6 +293,10 @@ export function Groups({ request, Brand, Icon, onImport }) {
   }
   const selectedCount = selections.length + (note.trim() ? 1 : 0)
   const nativeReady = targets.length && selections.length && !note.trim() && selections.every(s => s.kind === 'chat')
+  const selectedWsl = selections.length && online.get(selections[0].source)
+  const localResume = selectedWsl?.wsl && !note.trim() && selections.every(s =>
+    s.kind === 'chat' && s.source === selectedWsl.id) && (!targets.length || (targets.length === 1 &&
+    online.get(targets[0])?.agent === 'codex'))
   const tools = { group, run, send, busy: locked, back: () => change('group'), finish: () => open(group) }
   const executable = review?.deliveries?.some(row => ['recover', 'new'].includes(row.status))
   return <div className="app groups">
@@ -307,6 +312,7 @@ export function Groups({ request, Brand, Icon, onImport }) {
         </button>)}
         {!data.groups.length && !busy && <p>创建后，可在这里切换项目。</p>}
       </nav>
+      <HubButton Icon={Icon} disabled={switchLocked}/>
       <button className="modeLink" disabled={switchLocked} onClick={onImport}><Icon name="swap"/>单次导入</button>
       <Settings blocked={switchLocked} onInstall={setInstalling}/>
       <div className="privacy"><Icon name="shield"/>确认后才写入</div>
@@ -353,7 +359,10 @@ export function Groups({ request, Brand, Icon, onImport }) {
         </section>
       </>}
       {screen === 'group' && <>
-        <div className="groupHint">按需读取来源，勾选本次接收者。每份内容发给所选目标，跳过来源自身。</div>
+        <div className="groupHint">{localResume ?
+          <button className="soft" disabled={locked} onClick={() => previewWsl(selectedWsl, selections)}>
+            将选中的 {selections.length} 条 WSL 会话接续到本机 Codex</button> :
+          '要在目标客户端继续对话，勾选会话和接收成员后点「原生同步」。交接文件仅供手动查看。'}</div>
         <section className="groupContent paper">
           {group.members.map(m => {
             const item = online.get(m.id)
@@ -393,8 +402,8 @@ export function Groups({ request, Brand, Icon, onImport }) {
         <article className="paper"><p>{material.body}</p></article>
       </>}
       {['review','result'].includes(screen) && <>
-        <div className="groupHint">{screen === 'review' ? '展开检查内容和目标。本机生成明文文件，请确认共享范围与敏感信息。' :
-          '已核对仅表示本机文件可回读。可复制路径交给对应成员，客户端不会自动导入。'}</div>
+        <div className="groupHint">{screen === 'review' ? '只生成本机明文文件，不会在接收端创建会话。请核对共享范围与敏感信息。' :
+          '已核对表示文件可回读。尚未写入接收端会话。可复制文件路径，或返回同步组使用原生同步。'}</div>
         <Review group={group} rows={review.deliveries} items={review.items}/>
       </>}
       {!['native','extensions'].includes(screen) && <footer className="groupFooter">
@@ -408,13 +417,14 @@ export function Groups({ request, Brand, Icon, onImport }) {
         </>}
         {screen === 'group' && <>
           <div><b>已选 {selectedCount} 项内容 · {targets.length} 个接收成员</b>
-            <small>仅选会话可原生同步，也可生成本地材料。</small></div>
+            <small>{nativeReady ? '原生同步会把会话写入接收端。' : '仅选会话和接收者可原生同步。'}</small></div>
           {dirty && <button disabled={locked} onClick={clear}>清空选择</button>}
-          <button className="soft" disabled={locked || !nativeReady}
-            title="只选择会话和接收成员，预览原生副本、增量与分支"
-            onClick={() => run(async () => { setReview(await send('nativePreview', plan)); change('native') })}>原生同步</button>
-          <button className="primary" disabled={locked || !targets.length || !selectedCount}
-            onClick={() => run(async () => { setReview(await send('preview', plan)); change('review') })}>预览交接<Icon name="arrow"/></button>
+          <button className={nativeReady ? 'soft' : 'primary'} disabled={locked || !targets.length || !selectedCount}
+            title="生成 .txt 文件，不写入客户端会话"
+            onClick={() => run(async () => { setReview(await send('preview', plan)); change('review') })}>预览交接文件</button>
+          <button className={nativeReady ? 'primary' : 'soft'} disabled={locked || !nativeReady}
+            title="预览要写入接收端的会话、增量与分支"
+            onClick={() => run(async () => { setReview(await send('nativePreview', plan)); change('native') })}>原生同步<Icon name="arrow"/></button>
         </>}
         {['source', 'records', 'wsl'].includes(screen) && <>
           <div>{screen === 'source' ? '已选 ' + selections.length + ' 项来源内容' :

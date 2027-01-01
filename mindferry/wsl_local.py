@@ -1,13 +1,18 @@
 """Resolve and materialize a local workspace for a verified ZCode WSL root."""
+import hashlib
+from importlib.resources import files as resources
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import subprocess
 import tempfile
+import threading
 
-from . import catalog, groups, transfer
-from .sources import canonical, database
+from . import catalog, groups, transfer, transport
+from .sources import canonical, database, normal_path
 
 
 def local_path(value):
@@ -38,7 +43,7 @@ def suggest(home, source):
                     bound[canonical(path)] = path
     with database(home / ".codex" / transfer.INDEX["codex"]) as db:
         for _, _, raw in transfer.registered(db, "codex"):
-            path = (raw or "").removeprefix("\\\\?\\")
+            path = normal_path(raw or "")
             if local_path(path) and Path(path).name.casefold() == root.name.casefold():
                 candidates[canonical(path)] = path
     for base in (home / "GitHub", home / "Projects", home):
@@ -127,6 +132,77 @@ def inventory(root):
     return entries, skipped
 
 
+def validate_manifest(entries):
+    seen = set()
+    folders = {""}
+    for rel, directory, size, modified, digest in entries:
+        parts = rel.split("/")
+        for part in parts:
+            valid_component(part)
+        if (rel.casefold() in seen or "/".join(parts[:-1]) not in folders or type(directory) is not bool
+                or type(size) is not int or size < 0 or type(modified) is not int
+                or (directory and (size or modified or digest))
+                or (not directory and not re.fullmatch("[0-9a-f]{64}", digest))):
+            raise ValueError("WSL 文件清单存在不兼容的路径、重名或无效记录")
+        seen.add(rel.casefold())
+        if directory:
+            folders.add(rel)
+
+
+def receive(reader, scratch, entries):
+    validate_manifest(entries)
+    for rel, directory, size, modified, digest in entries:
+        path = scratch / rel
+        if directory:
+            path.mkdir()
+            continue
+        remaining = size
+        actual = hashlib.sha256()
+        with path.open("xb") as writer:
+            while remaining:
+                data = reader.read(min(remaining, 1024 * 1024))
+                if not data:
+                    raise ValueError("WSL 文件传输中断，未发布本机目录")
+                actual.update(data)
+                writer.write(data)
+                remaining -= len(data)
+        if actual.hexdigest() != digest or path.stat().st_size != size:
+            raise ValueError("WSL 文件校验未通过，请重新预览")
+        os.utime(path, ns=(modified, modified))
+    if reader.read(1):
+        raise ValueError("WSL 文件数量或大小已变化，请重新预览")
+
+
+def stream_project(home, source, scratch=None, entries=None):
+    current, machine = catalog.wsl_source(home, source["id"])
+    if (current["destination"] != source["destination"] or machine["mode"] != "wsl"
+            or machine["path"] != source["roots"][0]):
+        raise ValueError("WSL 项目位置已变化，请重新核对")
+    worker = resources("mindferry").joinpath("wsl_reader.py").read_text(encoding="utf-8")
+    payload = (worker + "\nexport(" + ascii(machine["path"]) + ", " + str(scratch is not None) + ")\n").encode()
+    with subprocess.Popen(transport.command(machine), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
+        timer = threading.Timer(1800, child.kill)
+        timer.start()
+        try:
+            child.stdin.write(payload)
+            child.stdin.close()
+            if scratch is None:
+                data = child.stdout.read()
+            else:
+                receive(child.stdout, scratch, entries)
+            if child.wait():
+                raise ValueError("读取 WSL 目录失败，请检查文件权限或重新预览")
+        finally:
+            timer.cancel()
+            if child.poll() is None:
+                child.kill()
+    if scratch is None:
+        records, skipped = json.loads(data)
+        validate_manifest(records)
+        return records, skipped
+
+
 def inspect(home, source, value):
     root = Path(source["destination"])
     dest = destination(home, source, value)
@@ -138,9 +214,9 @@ def inspect(home, source, value):
             or (posix.parts[1] in ("mnt", "home") and len(posix.parts) <= 3)
             or str(posix) in {"/root", "/etc", "/var", "/usr", "/bin", "/tmp", "/opt", "/run"}):
         raise ValueError("请选择具体项目目录，不能复制整个系统、用户目录或挂载点")
-    entries, skipped = inventory(root)
-    files = dict(count=sum(not directory for _, directory, _, _ in entries),
-                 size=sum(n for _, directory, n, _ in entries if not directory), skipped=skipped)
+    entries, skipped = stream_project(home, source) if catalog.wsl_unc(root) else inventory(root)
+    files = dict(count=sum(not row[1] for row in entries),
+                 size=sum(row[2] for row in entries if not row[1]), skipped=skipped)
     return dest, entries, files, catalog.key(source_id, entries, skipped)
 
 
@@ -156,25 +232,32 @@ def copy_project(home, source, dest, entries, files, expected):
     with tempfile.TemporaryDirectory(prefix=".mindferry-", dir=dest.parent) as tmp:
         scratch = Path(tmp) / "project"
         scratch.mkdir()
-        for rel, directory, size, modified in entries:
-            src, dst = root / rel, scratch / rel
-            info = src.lstat()
-            if linked(info) or src.resolve() != src or (not directory and info.st_mtime_ns != modified):
-                raise ValueError("WSL 目录或文件已变化，请重新预览")
-            if directory:
-                if not stat.S_ISDIR(info.st_mode):
-                    raise ValueError("WSL 目录已变化，请重新预览")
-                dst.mkdir()
-                continue
-            if not stat.S_ISREG(info.st_mode) or info.st_size != size:
-                raise ValueError("WSL 文件已变化，请重新预览")
-            with src.open("rb") as reader, dst.open("xb") as writer:
-                if not os.path.samestat(info, os.fstat(reader.fileno())):
-                    raise ValueError("WSL 文件位置已变化，请重新预览")
-                shutil.copyfileobj(reader, writer)
-            if dst.stat().st_size != size:
-                raise ValueError("项目文件未完整复制，已取消")
-            os.utime(dst, ns=(info.st_atime_ns, modified))
+        if catalog.wsl_unc(root):
+            stream_project(home, source, scratch, entries)
+        else:
+            copy_files(root, scratch, entries)
         if inspect(home, source, str(dest))[3] != expected or os.path.lexists(dest):
             raise ValueError("WSL 或本机目录已变化，请重新预览")
         scratch.rename(dest)
+
+
+def copy_files(root, scratch, entries):
+    for rel, directory, size, modified in entries:
+        src, dst = root / rel, scratch / rel
+        info = src.lstat()
+        if linked(info) or src.resolve() != src or (not directory and info.st_mtime_ns != modified):
+            raise ValueError("WSL 目录或文件已变化，请重新预览")
+        if directory:
+            if not stat.S_ISDIR(info.st_mode):
+                raise ValueError("WSL 目录已变化，请重新预览")
+            dst.mkdir()
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            raise ValueError("WSL 文件已变化，请重新预览")
+        with src.open("rb") as reader, dst.open("xb") as writer:
+            if not os.path.samestat(info, os.fstat(reader.fileno())):
+                raise ValueError("WSL 文件位置已变化，请重新预览")
+            shutil.copyfileobj(reader, writer)
+        if dst.stat().st_size != size:
+            raise ValueError("项目文件未完整复制，已取消")
+        os.utime(dst, ns=(info.st_atime_ns, modified))

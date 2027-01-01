@@ -22,7 +22,7 @@ def key(*parts):
 
 
 def project(home, agent, native, name, paths, scope, count):
-    roots = [str(Path(p.removeprefix("\\\\?\\"))) for p in paths if p]
+    roots = [str(Path(sources.normal_path(p))) for p in paths if p]
     if not roots or not all(Path(p).is_absolute() for p in roots):
         raise ValueError("缺少有效的本机项目根")
     identity = key(agent, canonical(home / ("." + agent)), native, [canonical(p) for p in roots])
@@ -121,7 +121,7 @@ def zcode_members(db, projects):
 
 
 def wsl_unc(path):
-    return path.replace("/", "\\").casefold().startswith(("\\\\wsl.localhost\\", "\\\\wsl$\\"))
+    return sources.normal_path(path).replace("/", "\\").casefold().startswith(("\\\\wsl.localhost\\", "\\\\wsl$\\"))
 
 
 def native_projects(home, agent):
@@ -129,7 +129,7 @@ def native_projects(home, agent):
     with database(root / INDEX[agent]) as db:
         names, roots, members = {}, defaultdict(list), defaultdict(list)
         for pid, label, path in registered(db, agent):
-            if path and (not path.removeprefix("\\\\?\\").startswith("\\\\") or wsl_unc(path)):
+            if path and (not sources.normal_path(path).startswith("\\\\") or wsl_unc(path)):
                 names[pid] = label
                 roots[pid].append(path)
         paths = {pid: {canonical(p) for p in group} for pid, group in roots.items()}
@@ -253,7 +253,7 @@ def discover(home):
     return projects, warnings
 
 
-def codex_text(root, row):
+def codex_text(root, row, *, complete_only=False):
     if row["history_mode"] != "paginated":
         raise ValueError("旧历史与未知格式需另行核对")
     with database(root / "thread_history_1.sqlite") as db:
@@ -265,14 +265,20 @@ def codex_text(root, row):
             ORDER BY t.rollout_ordinal,i.rollout_ordinal""", (row["id"],))
         turns = defaultdict(list)
         for tid, final, mid, raw in records:
+            if complete_only and (not final or raw is None):
+                continue
             role, text = sources.codex_item(json.loads(raw))
             if not text or not final or (role == "助手") != (mid == final):
                 raise ValueError("轮次不完整")
             turns[tid].append((role, text))
+    result = []
     for turn in turns.values():
         if len(turn) < 2 or turn[-1][0] != "助手" or any(role != "用户" for role, _ in turn[:-1]):
+            if complete_only:
+                continue
             raise ValueError("最终答复无法核实")
-    return [msg for turn in turns.values() for msg in turn]
+        result.extend(turn)
+    return result
 
 
 def zcode_text(root, row):

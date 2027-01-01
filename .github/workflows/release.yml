@@ -45,7 +45,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: python -m pip install zstandard==0.25.0
       - run: python -m unittest discover -v
-      - run: node --test tests/update.test.js
+      - run: node --test tests/update.test.js tests/mindhub.test.js
 
   package:
     name: ${{ matrix.os }} / ${{ matrix.arch }}

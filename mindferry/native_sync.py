@@ -26,7 +26,7 @@ def native_id(agent, seed):
     return {"zcode": "sess_", "dsh": "session-"}.get(agent, "") + str(uuid.uuid5(uuid.NAMESPACE_URL, seed))
 
 
-def build(home, db, group, projects, req, docs):
+def build(home, db, group, projects, req, docs, *, live=False):
     gid = group["id"]
     members = {m["id"]: m for m in group["members"]}
     targets = req.get("targets")
@@ -43,6 +43,14 @@ def build(home, db, group, projects, req, docs):
         src = known.get((doc["binding"], doc["id"]))
         thread = src["thread"] if src else catalog.key(gid, doc["binding"], doc["id"])
         rounds = engine.turns(doc["messages"])
+        # A WSL source can have several visible answers before the next user
+        # input. Keep the source revision intact and normalize only for Codex.
+        joined = 0
+        if members[doc["source"]].get("wsl"):
+            normalized = engine.codex_replies(doc["messages"])
+            joined = len(doc["messages"]) - len(normalized)
+            if joined:
+                rounds = engine.turns(normalized)
         hashes = engine.digests(rounds)
         previous = src["hashes"] if src else []
         changed = hashes[:len(previous)] != previous
@@ -72,6 +80,10 @@ def build(home, db, group, projects, req, docs):
             try:
                 evidence = store.check(home, member)
                 agent = member["agent"]
+                if joined and agent != "codex":
+                    raise ValueError("含多段助手答复，请先用材料交接核对")
+                if joined:
+                    row["joinedReplies"] = joined
                 if agent == "workbuddy" and any(len(t) != 2 or "</user_query>" in t[0][1] for t in rounds):
                     raise ValueError("WorkBuddy 不支持本轮的多段输入，请使用材料交接")
                 if any(sum(m[0] == "助手" for m in t) > 1 for t in rounds):
@@ -98,7 +110,18 @@ def build(home, db, group, projects, req, docs):
                 tid = prior["tid"] if prior else native_id(agent, key)
                 if intent:
                     tid = intent["tid"]
-                actual = store.read(home, member, tid)
+                retry = intent and intent.get("seed")
+                if retry:
+                    from . import codex_app
+                    if intent["account"] != account or member["agent"] != "codex":
+                        raise ValueError("上次在线同步尚未核对，请先恢复原选择")
+                    tid = codex_app.interrupted(home, member["roots"][0], retry, rounds)
+                    row.update(seed=retry, branch=intent.get("branch", False))
+                    if not live:
+                        store.read(home, member, tid)
+                    actual = [msg for turn in rounds for msg in turn]
+                else:
+                    actual = store.read(home, member, tid)
                 actual_rounds = engine.turns(actual) if actual else []
                 current = engine.digests(actual_rounds)
                 signature = store.seal(home, member, tid) if actual and (
@@ -113,8 +136,11 @@ def build(home, db, group, projects, req, docs):
                 elif prior:
                     base = prior["hashes"]
                     state, common = engine.compare(hashes, current, base, prior["managed"])
-                    if state == "append" and signature != prior["seal"]:
+                    if state == "append" and (signature != prior["seal"] or signature == "paginated"):
                         state = "conflict"
+                    if live and state == "append":
+                        row.update(state="waiting", reason="已有会话需要追加轮次，请选择退出后继续")
+                        continue
                     if changed or not actual:
                         state = "conflict"
                 elif actual:
@@ -166,7 +192,7 @@ def build(home, db, group, projects, req, docs):
         raise ValueError("请选择来源之外的接收成员")
     if set(choices) - {c["key"] for c in conflicts}:
         raise ValueError("分支状态已变化，请重新预览")
-    token = catalog.key(gid, group["version"], rows, [(d["id"], d["revision"]) for d in docs], choices)
+    token = catalog.key(gid, group["version"], rows, [(d["id"], d["revision"]) for d in docs], choices, live)
     return dict(token=token, writes=len(jobs), targets=rows, conflicts=conflicts, items=docs), jobs
 
 
@@ -179,12 +205,21 @@ def link(db, gid, binding, item, tid, thread, events, seal, managed, active):
                (gid, binding, item, thread, tid, history, int(managed), int(active)))
 
 
-def apply_job(home, req, job):
+def apply_job(home, req, job, server=None):
     row, member, doc, thread, sequence, rounds, start, account, src = job
     gid, binding, tid = req["group"], member["binding"], row["tid"]
     with groups.ledger(home, True) as db:
         groups.current(db, req)
-        if row["state"] != "recover":
+        if server and (row["state"] != "recover" or row.get("seed")):
+            if start or member["agent"] != "codex" or store.directory(member) != server.dest:
+                raise ValueError("在线接续仅支持在已核对的本机 Codex 项目新建会话")
+            branch = row.get("branch") or row["state"] == "fork"
+            if not row.get("seed"):
+                if store.read(home, member, tid) is not None:
+                    raise ValueError("目标已变化，未覆盖")
+                tid = row["tid"] = server.fork(tid, rounds)
+            server.assign(tid, doc["title"] + (" · 分支" if branch else ""))
+        elif row["state"] != "recover":
             if store.read(home, member, tid) is not None and not start:
                 raise ValueError("目标已变化，未覆盖")
             title = doc["title"] if row["state"] != "fork" else doc["title"] + " · 分支"
@@ -192,12 +227,14 @@ def apply_job(home, req, job):
         actual = store.read(home, member, tid)
         if not actual or engine.turns(actual) != rounds:
             raise ValueError("写后回读不一致，暂停重复写入")
+        if server:
+            server.verify(tid, rounds)
         signature = store.seal(home, member, tid)
         for event in sequence:
             db.execute("""INSERT OR IGNORE INTO sync_events VALUES(?,?,?,?,?,?,?,?)""",
                        (gid, event.id, thread, event.source, event.revision, dump(event.parents), "{}", now()))
         # A revised source must not silently become the baseline of an old branch.
-        if (not src or row["state"] == "fork"
+        if (not src or row["state"] == "fork" or row.get("branch")
                 or [e.revision for e in sequence][:len(src["hashes"])] == src["hashes"]):
             link(db, gid, doc["binding"], doc["id"], doc["nativeId"], thread, sequence,
                  src["seal"] if src else "", bool(src and src["managed"]), not src or src["active"])
@@ -205,7 +242,7 @@ def apply_job(home, req, job):
         db.execute("DELETE FROM native_pending WHERE group_id=? AND binding=? AND item=?", (gid,binding,row["key"]))
 
 
-def exchange(home, req):
+def exchange(home, req, *, server=None):
     projects, _ = catalog.discover(home)
     with groups.ledger(home) as db:
         group = groups.current(db, req)
@@ -213,9 +250,10 @@ def exchange(home, req):
         raise ValueError("请刷新同步组")
     docs = groups.selected(home, group, projects, req)
     confirm = req["op"] == "nativeConfirm"
+    reservations = {}
     with groups.ledger(home, confirm) as db:
         groups.current(db, req)
-        plan, jobs = build(home, db, group, projects, req, docs)
+        plan, jobs = build(home, db, group, projects, req, docs, live=server is not None)
         if not confirm:
             return plan
         if req.get("token") != plan["token"]:
@@ -223,13 +261,31 @@ def exchange(home, req):
         if any(r["state"] == "conflict" for r in plan["targets"]):
             raise ValueError("请选择保留分支或跳过冲突")
         for row, member, _, _, _, _, _, account, _ in jobs:
+            if row["state"] == "recover":
+                continue
+            intent = dict(tid=row["tid"], account=account)
+            if server:
+                # Reserve the job without claiming a fork has started. Another adapter
+                # may supersede a queued job, but cannot issue the same fork twice.
+                intent["queued"] = uuid.uuid4().hex
+                reservations[row["key"]] = intent
             db.execute("INSERT OR REPLACE INTO native_pending VALUES(?,?,?,?)",
-                       (group["id"], member["binding"], row["key"], dump(dict(tid=row["tid"], account=account))))
+                       (group["id"], member["binding"], row["key"], dump(intent)))
     written = 0
     for job in jobs:
         row = job[0]
         try:
-            apply_job(home, req, job)
+            if server and row["state"] != "recover":
+                with groups.ledger(home, True) as db:
+                    groups.current(db, req)
+                    queued = reservations[row["key"]]
+                    intent = dict(queued, seed=row["tid"], branch=row["state"] == "fork")
+                    changed = db.execute("""UPDATE native_pending SET operation=?
+                        WHERE group_id=? AND binding=? AND item=? AND operation=?""",
+                        (dump(intent), group["id"], job[1]["binding"], row["key"], dump(queued)))
+                    if changed.rowcount != 1:
+                        raise ValueError("同步记录已变化，请重新预览")
+            apply_job(home, req, job, server)
             written += int(row["state"] != "recover")
             row.update(state="verified")
         except ERRORS as exc:

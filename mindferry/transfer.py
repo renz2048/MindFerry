@@ -169,6 +169,15 @@ def memory_path(bridge, memory):
 
 
 def add_memory(db, bridge, plan, entries, ms, created):
+    if plan.get("projectMemories"):
+        for entry in entries:
+            body = plan["projectMemories"].get(entry["id"])
+            if body:
+                add_memory(db, bridge, dict(target="codex", memory=body), [entry], ms, created)
+                if db.execute("SELECT raw_memory FROM mem.stage1_outputs WHERE thread_id=?",
+                              (entry["id"],)).fetchone() != (body,):
+                    raise ValueError("导入的项目记忆回读不一致")
+        return
     body = plan["memory"]
     if not body:
         return
@@ -209,7 +218,7 @@ def checked_ids(db, plan, pid, project):
     return ids
 
 
-def apply(bridge, plan, *, desktop=True, expected=None):
+def apply(bridge, plan, *, desktop=True, expected=None, preserve_loose=False):
     target = plan["target"]
     root = bridge.roots[target].resolve()
     if running(target):
@@ -217,8 +226,11 @@ def apply(bridge, plan, *, desktop=True, expected=None):
     files = {"main": root / INDEX[target]}
     if target == "zcode" and plan["entries"]:
         files["cli"] = root / "cli/db/db.sqlite"
-    if target == "codex" and plan["memory"]:
-        files["mem"] = root / "memories_1.sqlite"
+    if target == "codex" and (plan["memory"] or plan.get("projectMemories")):
+        memory_file = plan.get("memoryFile", "memories_1.sqlite")
+        if memory_file not in ("memories_v2_1.sqlite", "memories_1.sqlite"):
+            raise ValueError("无法核实 Codex 记忆库")
+        files["mem"] = root / memory_file
     if target == "codex" and desktop:
         files["desktop"] = root / sidebar.DESKTOP
     if not all(p.is_file() and p.resolve().is_relative_to(root) for p in files.values()):
@@ -256,6 +268,10 @@ def apply(bridge, plan, *, desktop=True, expected=None):
                 write(db, root, bridge.project, pid, entry, ms - i, created)
             if target == "codex" and desktop:
                 checked_ids(db, plan, pid, bridge.project)
+                if preserve_loose:
+                    load, _ = sidebar.settings(db, "desktop")
+                    if set(ids).intersection(load("projectless-thread-ids", list)):
+                        raise ValueError("会话已移出项目，保留现有关联")
                 args = (db, root, bridge.project, pid, plan["name"], ids, ms)
                 sidebar.write(db, sidebar.changes(*args))
                 if sidebar.changes(*args):

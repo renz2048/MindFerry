@@ -1,8 +1,12 @@
 """Run the WSL worker against a separate temporary profile and real target stores."""
 import json
+import os
+import shutil
 import sqlite3
+import tempfile
 import unittest
 from contextlib import closing
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +16,14 @@ from tests import test_device_content as fixture
 
 
 class WslGroups(unittest.TestCase):
-    setUp = fixture.DeviceContent.setUp
+    def setUp(self):
+        if self._testMethodName.startswith("test_running_codex_import"):
+            # Windows may keep an empty profile directory open after app-server exits.
+            temp = tempfile.TemporaryDirectory
+            with patch.object(tempfile, "TemporaryDirectory", side_effect=lambda: temp(ignore_cleanup_errors=True)):
+                fixture.DeviceContent.setUp(self)
+        else:
+            fixture.DeviceContent.setUp(self)
     add = fixture.DeviceContent.add
     execute = fixture.DeviceContent.execute
     sidebar = fixture.DeviceContent.sidebar
@@ -53,6 +64,214 @@ class WslGroups(unittest.TestCase):
         req = dict(source=plan["source"], destination=plan["destination"], token=plan["token"],
                    selections=[dict(id=c["id"], revision=c["revision"]) for c in plan["items"]])
         return self.call("wslContinue", **(req | changes))
+
+    def test_wait_can_cancel_before_copy_and_reopens_only_after_verified(self):
+        plan = self.local_preview()
+        self.running.return_value = True
+        self.assertTrue(self.call("wslStatus")["running"])
+        self.assertEqual(self.resume(plan, mode="wait"), {"waiting": True})
+        self.assertFalse(Path(plan["destination"]).exists())
+        self.assertFalse(self.call("list")["groups"])
+        self.running.return_value = False
+        self.assertFalse(self.call("wslStatus")["running"])
+        with patch("mindferry.codex_app.open_project") as launch:
+            result = self.resume(plan, mode="wait")
+            self.assertTrue(result["opened"])
+            launch.assert_called_once_with(self.home, Path(plan["destination"]))
+        self.assertTrue(result["sidebarReady"])
+        self.assertEqual(result["written"], 1)
+
+    def test_only_selected_revisions_block_wait_and_unknown_modes_fail_closed(self):
+        with closing(sqlite3.connect(self.source / "v2/tasks-index.sqlite")) as db, db:
+            db.execute("UPDATE tasks SET provider='glm',task_status='completed' WHERE task_id='second'")
+        plan = self.local_preview()
+        with self.assertRaises(ValueError):
+            self.resume(plan, mode="force")
+        selected = next(c for c in plan["items"] if c["nativeId"] == "ok")
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            db.execute("UPDATE part SET data=? WHERE message_id='second2'", (json.dumps(dict(type="text",text="edited")),))
+        with self.assertRaises(ValueError):
+            self.resume(plan)
+        with patch("mindferry.codex_app.open_project", side_effect=OSError):
+            result = self.resume(plan, selections=[selected], mode="wait")
+        self.assertEqual(result["written"], 1)
+        self.assertFalse(result["opened"])
+        self.assertTrue(result["openError"])
+        self.assertEqual(len(self.sidebar()["thread-project-assignments"]), 1)
+
+    def test_retry_repairs_missing_desktop_link_but_never_claims_projectless_thread(self):
+        result = self.resume(self.local_preview())
+        tid = result["targets"][0]["tid"]
+        with closing(sqlite3.connect(self.c / ".codex-global-state.sqlite")) as db, db:
+            db.execute("UPDATE settings SET value='{}' WHERE key='thread-project-assignments'")
+        retry = self.resume(self.local_preview())
+        self.assertTrue(retry["sidebarReady"])
+        self.assertEqual(retry["written"], 0)
+        self.assertIn(tid, self.sidebar()["thread-project-assignments"])
+        with closing(sqlite3.connect(self.c / ".codex-global-state.sqlite")) as db, db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES ('global','projectless-thread-ids',?)", (json.dumps([tid]),))
+        with patch("mindferry.codex_app.open_project") as launch:
+            blocked = self.resume(self.local_preview(), mode="wait")
+        launch.assert_not_called()
+        self.assertEqual(blocked["targets"][0]["state"], "blocked")
+        self.assertEqual(self.sidebar()["projectless-thread-ids"], [tid])
+
+    def test_interrupted_question_preserves_completed_prefix_only(self):
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            db.execute("INSERT INTO message(id,session_id,sequence,data) SELECT 'q',session_id,3,data FROM message WHERE id='ok0'")
+            db.execute("INSERT INTO part(message_id,session_id,sequence,data) VALUES('q','ok',0,?)",
+                       (json.dumps(dict(type="text",text="draft question")),))
+        view = self.local_preview()
+        self.assertEqual(len(view["items"]), 1)
+        self.assertTrue(view["warnings"])
+        self.assertNotIn("draft question", str(view))
+        self.assertEqual(self.resume(view)["written"], 1)
+
+    @unittest.skipUnless(os.environ.get("MINDFERRY_TEST_CODEX") and shutil.which("codex"), "需要隔离的 Codex 服务测试")
+    def test_running_codex_import_recovery_then_offline_sidebar_completion(self):
+        from mindferry import codex_app
+        # Replace the fixture's minimal app-server schema using an empty, temporary CODEX_HOME.
+        (self.c / "state_5.sqlite").unlink()
+        (self.c / "memories_1.sqlite").unlink()
+        with codex_app.Server(self.home) as server:
+            server.call("project/list")
+        with closing(sqlite3.connect(self.source / "v2/tasks-index.sqlite")) as db, db:
+            db.execute("UPDATE tasks SET provider='glm',task_status='completed' WHERE task_id='second'")
+        self.running.return_value = True
+        view = self.local_preview()
+        self.assertTrue(view["running"])
+        original = codex_app.Server.call
+        lost = []
+        def drop_reply(server, method, **params):
+            res = original(server, method, **params)
+            if method == "thread/fork" and not lost:
+                lost.append(res["thread"]["id"])
+                raise ValueError("模拟返回前中断")
+            return res
+        with patch.object(codex_app.Server, "call", drop_reply):
+            partial = self.resume(view, mode="live")
+        self.assertEqual(partial["written"], 1, partial)
+        again = self.resume(self.local_preview(), mode="live")
+        self.assertFalse(again["sidebarReady"])
+        self.assertFalse(self.sidebar()["local-projects"])
+        self.assertEqual(again["written"], 0, again)
+        ids = {r["tid"] for r in again["targets"] if r["state"] == "verified"}
+        self.assertEqual(len(ids), 2, again)
+        self.assertTrue(set(lost) <= ids)
+        with closing(sqlite3.connect(self.c / "state_5.sqlite")) as db:
+            pid, = db.execute("SELECT id FROM projects").fetchone()
+            self.assertEqual(set(db.execute("SELECT id,project_id FROM threads")), {(tid, pid) for tid in ids})
+        self.assertEqual(len(self.call("list")["groups"]), 1)
+        self.running.return_value = False
+        with patch.object(codex_app, "open_project") as launch:
+            final = self.resume(self.local_preview(), mode="wait")
+        launch.assert_called_once()
+        self.assertTrue(final["sidebarReady"])
+        self.assertEqual(final["written"], 0)
+        self.assertEqual(set(self.sidebar()["thread-project-assignments"]), ids)
+        with patch.object(os, "startfile", create=True) as start:
+            self.call("openCodexThread", group=again["group"], tid=lost[0])
+            start.assert_called_once_with("codex://threads/" + lost[0])
+            with self.assertRaises(ValueError):
+                self.call("openCodexThread", group=again["group"], tid="bad-id")
+        self.running.return_value = True
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            db.execute("UPDATE part SET data=? WHERE message_id='ok2'", (json.dumps(dict(type="text",text="edited")),))
+        conflict = self.resume(self.local_preview(), mode="live")
+        change, = conflict["review"]["conflicts"]
+        args = dict(conflict["request"], resolutions={change["key"]: "fork"})
+        before = self.call("nativePreview", **args)
+        after = self.call("nativeConfirm", **args, token=before["token"])
+        self.assertEqual(after["written"], 1, after)
+        self.assertFalse(after["sidebarReady"])
+        self.assertEqual(self.resume(self.local_preview(), mode="live")["written"], 0)
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            for i in (0, 2):
+                db.execute("INSERT INTO message(id,session_id,sequence,data) SELECT ?,session_id,?,data FROM message WHERE id=?",
+                           ("tail"+str(i), 3+i, "second"+str(i)))
+                db.execute("INSERT INTO part(message_id,session_id,sequence,data) VALUES(?,'second',0,?)",
+                           ("tail"+str(i), json.dumps(dict(type="text",text="extra"+str(i)))))
+        paused = self.resume(self.local_preview(), mode="live")
+        self.assertEqual({r["state"] for r in paused["targets"]}, {"verified", "waiting"}, paused)
+        self.assertEqual(paused["written"], 0)
+        self.running.return_value = False
+        with patch.object(codex_app, "open_project") as launch:
+            resumed = self.resume(self.local_preview(), mode="wait")
+        launch.assert_called_once()
+        self.assertEqual(resumed["written"], 1, resumed)
+        self.assertEqual(len(self.sidebar()["thread-project-assignments"]), 3)
+
+    def test_same_name_old_wsl_registration_is_preserved_and_distinguished(self):
+        self.confirm(self.preview(), "codex")
+        old, = self.sidebar()["project-order"]
+        view = self.local_preview()
+        self.assertEqual(view["name"], "演示 · 本机")
+        result = self.resume(view)
+        self.assertEqual(result["written"], 1, result)
+        local = self.sidebar()["local-projects"]
+        self.assertEqual(local[old]["rootPaths"], [str(self.project)])
+        self.assertEqual(len(local), 2)
+        self.assertEqual({p["name"] for p in local.values()}, {"演示", "演示 · 本机"})
+        self.assertEqual(self.resume(self.local_preview())["written"], 0)
+
+    def test_multiple_visible_replies_are_available_and_keep_one_final_answer_per_turn(self):
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            for index, role, text in [(3, 2, "补充说明"), (4, 0, "再问"), (5, 2, "第二轮回答")]:
+                db.execute("INSERT INTO message(id,session_id,sequence,data) SELECT ?,session_id,?,data FROM message WHERE id=?",
+                           ("part"+str(index), index, "ok"+str(role)))
+                db.execute("INSERT INTO part(message_id,session_id,sequence,data) VALUES(?,'ok',0,?)",
+                           ("part"+str(index), json.dumps(dict(type="text",text=text))))
+        plan = self.local_preview()
+        self.assertEqual(len(plan["items"]), 1, plan["warnings"])
+        self.assertEqual(plan["items"][0]["turns"], 2)
+        self.assertEqual(plan["items"][0]["joinedReplies"], 1)
+        result = self.resume(plan)
+        self.assertEqual(result["written"], 1, result)
+        chat, = Bridge(result["destination"], home=self.home).read_source("codex").chats
+        self.assertEqual(chat.messages, [("用户", "问题 ok"), ("助手","回答 ok\npassword=[已遮盖]\n\n补充说明"),
+                                         ("用户", "再问"), ("助手", "第二轮回答")])
+        self.assertEqual(self.resume(self.local_preview())["written"], 0)
+        group, = self.call("list")["groups"]
+        src, dst = group["members"]
+        row, = self.call("inspect", group=group["id"], source=src["id"])["items"]
+        self.assertEqual(len(row["messages"]), 5)
+        preview = self.call("nativePreview", group=group["id"], version=group["version"],
+                            targets=[dst["id"]], selections=[dict(source=src["id"], id=row["id"], revision=row["revision"])])
+        self.assertEqual(preview["targets"][0]["state"], "verified")
+
+    def test_wsl_stream_validates_windows_names_paths_and_contents(self):
+        from mindferry import wsl_local
+        import hashlib
+        entries = [[".git", True, 0, 0, ""], [".git/HEAD", False, 3, 10**18, hashlib.sha256(b"abc").hexdigest()]]
+        for invalid in ["..", "../outside", "CON.txt", "C:/windows", "/dev", "a\\b", "a//b", ".git/../file"]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                wsl_local.validate_manifest([[invalid, True, 0, 0, ""]])
+        with self.assertRaises(ValueError):
+            wsl_local.validate_manifest(entries + [[".Git", True, 0, 0, ""]])
+        wsl_local.validate_manifest(entries)
+        for data in [b"ab", b"abd", b"abcX"]:
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+                wsl_local.receive(BytesIO(data), Path(tmp), entries)
+        wsl_local.receive(BytesIO(b"abc"), self.project, entries)
+        self.assertEqual((self.project / ".git/HEAD").read_bytes(), b"abc")
+
+    def test_wait_rechecks_source_after_confirmation_and_preserves_live_target(self):
+        plan = self.local_preview()
+        self.running.return_value = True
+        self.assertTrue(self.resume(plan, mode="wait")["waiting"])
+        with closing(sqlite3.connect(self.source / "cli/db/db.sqlite")) as db, db:
+            db.execute("UPDATE part SET data=? WHERE message_id='ok2'", (json.dumps(dict(type="text",text="new")),))
+        self.running.return_value = False
+        with patch("mindferry.codex_app.open_project") as launch, self.assertRaisesRegex(ValueError, "会话"):
+            self.resume(plan, mode="wait")
+        launch.assert_not_called()
+        self.assertFalse(Path(plan["destination"]).exists())
+
+    def test_extended_windows_unc_and_regular_wsl_roots_identify_the_same_location(self):
+        from mindferry.sources import canonical
+        unc = r"\\wsl.localhost\Ubuntu\home\user\demo"
+        self.assertEqual(canonical(unc), canonical(r"\\?\UNC\wsl.localhost\Ubuntu\home\user\demo"))
+        self.assertNotEqual(canonical(unc), canonical(r"C:\Users\user\demo"))
 
     def test_copy_register_and_continue_on_local_codex_with_incremental_retry(self):
         (self.project / ".git").mkdir()

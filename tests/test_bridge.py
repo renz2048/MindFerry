@@ -163,6 +163,31 @@ class Exchange(unittest.TestCase):
         file.write_text("".join(json.dumps(r) + "\n" for r in records) + '{"type"', encoding="utf-8")
         self.assertEqual(self.bridge.read_source("codex").chats[0].messages, [("用户", "保留")])
 
+    def test_codex_fork_keeps_completed_visible_events_without_item_completed(self):
+        folder = self.c / "sessions"
+        folder.mkdir()
+        file = folder / "rollout-cx.jsonl"
+        with self.state:
+            self.state.execute("UPDATE threads SET history_mode='legacy',rollout_path=?", (str(file),))
+        records = [{"type": "session_meta", "payload": {"id": "cx", "cwd": str(self.project)}}]
+        def emit(kind, **fields):
+            records.append(dict(type="event_msg", payload=dict(type=kind, **fields)))
+        emit("task_started")
+        emit("user_message", message="甲")
+        emit("user_message", message="乙")
+        records.append(dict(type="response_item", payload=dict(type="message", role="user", text="不要读取")))
+        emit("agent_message", message="中途消息")
+        emit("agent_message", message="最终回答")
+        emit("task_complete", last_agent_message="最终回答")
+        emit("task_started")
+        emit("user_message", message="被取消")
+        emit("turn_aborted")
+        emit("task_started")
+        emit("user_message", message="未完成")
+        file.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+        chat, = self.bridge.read_source("codex").chats
+        self.assertEqual(chat.messages, [("用户", "甲"), ("用户", "乙"), ("助手","最终回答")])
+
     def test_memory_files_scoped_to_thread(self):
         folder = self.c / "memories_v2/rollout_summaries"
         folder.mkdir(parents=True)

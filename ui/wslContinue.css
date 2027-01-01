@@ -20,5 +20,23 @@
 .wslChats p,.wslOutcome{padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .wslChats details p{margin:6px 0 0;background:#f6f8f7}
 .wslOutcome>span{margin-left:12px;color:#496356}
+.wslOutcome button{margin-left:10px}
+.wslModes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;padding:0;border:none}
+.wslModes legend{padding:0;margin-bottom:7px;font-weight:600}
+.wslModes label{display:flex;align-items:flex-start;gap:7px;cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:9px}
+.wslModes label:has(input:checked){border-color:var(--green);background:#f1f9f5}
+.wslModes input{accent-color:var(--green);margin:3px 0 0}
+.wslModes small{display:block;margin-top:4px;line-height:1.45}
+@media(max-width:540px){.wslModes{grid-template-columns:1fr}}
+@media(max-height:650px){
+  .wslDialog.localCodex{padding-top:12px;max-height:97vh;width:min(710px,94vw)}
+  .localCodex .wslPath{margin:6px 0;padding:6px 10px}
+  .localCodex .wslSummary,.localCodex .wslOnly,.localCodex .wslModes{margin:6px 0}
+  .localCodex .wslChats{max-height:74px;margin:4px 0}
+  .wslChats>div{padding:7px 10px}
+  .wslModes label{padding:6px 8px}
+  .wslModes small{margin-top:1px}
+  .localCodex>.actions{margin-top:7px;padding:7px 0}
+}
 .wslOnly{margin:10px 0;cursor:pointer}
 .localCodex>.syncBody{max-height:50vh;overflow:auto}

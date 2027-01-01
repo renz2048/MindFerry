@@ -96,6 +96,17 @@ def digests(rounds):
     return [fingerprint(dump(turn)) for turn in rounds]
 
 
+def codex_replies(messages):
+    """Keep distinct user inputs and one ordered final answer per Codex turn."""
+    output = []
+    for role, body in messages:
+        if role == "助手" and output and output[-1][0] == role:
+            output[-1][1] += "\n\n" + body
+        else:
+            output.append([role, body])
+    return output
+
+
 def compare(source, target, base, managed):
     """Compare with the last confirmed prefix, including local rollbacks."""
     common = 0

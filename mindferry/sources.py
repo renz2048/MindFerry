@@ -10,8 +10,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+def normal_path(path):
+    raw = os.fspath(path)
+    if raw[:8].casefold() == "\\\\?\\unc\\":
+        return "\\\\" + raw[8:]
+    return raw.removeprefix("\\\\?\\")
+
+
 def canonical(path):
-    raw = os.fspath(path).removeprefix("\\\\?\\")
+    raw = normal_path(path)
     return os.path.normcase(os.path.abspath(raw))
 
 
@@ -83,6 +90,7 @@ def legacy(root, row, project):
     if not path.is_relative_to((root / "sessions").resolve()) or row["id"] not in path.name:
         raise ValueError("会话路径异常")
     turns, current = [], []
+    visible_users, answer = None, None
     with path.open(encoding="utf-8-sig") as file:
         meta = json.loads(file.readline())["payload"]
         if meta["id"] != row["id"] or canonical(meta["cwd"]) != project:
@@ -97,20 +105,34 @@ def legacy(root, row, project):
             kind = event["type"]
             if kind == "task_started":
                 current = []
+                visible_users, answer = [], None
+            elif kind == "user_message" and visible_users is not None:
+                if event.get("message"):
+                    visible_users.append(("用户", event["message"]))
+                answer = None
+            elif kind == "agent_message" and visible_users:
+                answer = event.get("message")
             elif kind == "item_completed":
                 role, text = codex_item(event["item"])
                 if text:
                     current.append((role, text))
             elif kind == "task_complete":
+                # Codex may omit item_completed when saving a fork. Trust only
+                # the completed answer corroborated by the final visible event.
+                if not current and visible_users and answer and answer == event.get("last_agent_message"):
+                    current = visible_users + [("助手", answer)]
                 turns.append(current)
                 current = []
+                visible_users, answer = None, None
             elif kind == "turn_aborted":
                 current = []
+                visible_users, answer = None, None
             elif kind == "thread_rolled_back":
                 count = int(event["num_turns"])
                 if count > 0:
                     del turns[-count:]
                 current = []
+                visible_users, answer = None, None
     return [msg for turn in turns for msg in turn]
 
 
@@ -118,10 +140,12 @@ def codex_memories(root, ids):
     records = {}
     if not ids:
         return records
-    store = root / "memories_1.sqlite"
-    if store.is_file():
+    for name in ("memories_v2_1.sqlite", "memories_1.sqlite"):
+        store = root / name
+        if not store.is_file() or store.resolve() != store:
+            continue
         with database(store) as db:
-            for tid in sorted(ids):
+            for tid in sorted(set(ids) - records.keys()):
                 row = db.execute("""SELECT raw_memory,rollout_summary FROM stage1_outputs
                     WHERE thread_id=? AND selected_for_phase2=1""", (tid,)).fetchone()
                 if row and (row[0] or row[1]):

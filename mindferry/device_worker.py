@@ -70,6 +70,11 @@ def export_project(root, path, source, group=False, chats_only=False):
                 except (KeyError, ValueError):
                     data.warnings.append("已跳过回退边界无法识别的会话。")
                     continue
+                if group and chats_only and messages and messages[-1][0] == "用户" and not any(
+                        "【MindFerry 导入记录】" in text for _, text in messages):
+                    while messages and messages[-1][0] == "用户":
+                        messages.pop()
+                    data.warnings.append("已略过末尾尚无答复的输入，只接续已完成的问答。")
                 if group and messages and (messages[0][0] != "用户" or messages[-1][0] != "助手"
                         or (record["title"] or "").startswith("来自 ")
                         or any("【MindFerry 导入记录】" in text for _, text in messages)):
