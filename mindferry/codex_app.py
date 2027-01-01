@@ -200,7 +200,7 @@ def interrupted(home, dest, seed, rounds):
         for row in db.execute("SELECT * FROM threads WHERE history_mode='legacy'"):
             if not row["cwd"] or canonical(row["cwd"]) != canonical(dest):
                 continue
-            file = Path(row["rollout_path"])
+            file = Path(sources.normal_path(row["rollout_path"]))
             if not file.resolve().is_relative_to(root / "sessions") or not file.is_file():
                 continue
             with file.open("rb") as stream:

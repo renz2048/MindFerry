@@ -140,7 +140,6 @@ def read(home, member, tid):
             if agent == "codex":
                 if row["history_mode"] != "legacy":
                     return catalog.codex_text(root, row)
-                check_file(root, Path(original["rollout_path"]))
                 return sources.legacy(root, original, sources.canonical(row["cwd"]))
             return catalog.zcode_text(root, row)
     if tid not in match:
@@ -232,7 +231,7 @@ def log_location(home, member, tid):
             row = db.execute("SELECT rollout_path,history_mode FROM threads WHERE id=?", (tid,)).fetchone()
             if not row or row[1] != "legacy":
                 raise ValueError("Codex 已切换存储版本，请保留独立分支")
-            file = Path(row[0])
+            file = sources.session_file(root, row[0], tid)
     return check_file(root, file)
 
 

@@ -7,7 +7,7 @@ import re
 import tempfile
 import uuid
 
-from . import catalog, groups, native, sidebar, sources, sync_engine, transfer, wsl_local
+from . import catalog, groups, hub_memory, native, sidebar, sources, sync_engine, transfer, wsl_local
 from .bridge import redact, save
 from .sources import canonical, database
 
@@ -27,9 +27,11 @@ def prefs_file(home):
 def settings(home):
     path = prefs_file(home)
     if not path.exists():
-        return dict(enabled=False, directory=str(home / "MindHub"), device=None)
+        return dict(enabled=False, independent=False, directory=str(home / "MindHub"), device=None)
     data = json.loads(path.read_text(encoding="utf-8"))
-    if (type(data.get("enabled")) is not bool or not isinstance(data.get("directory"), str)
+    data.setdefault("independent", False)
+    if (type(data.get("enabled")) is not bool or type(data["independent"]) is not bool
+            or not isinstance(data.get("directory"), str)
             or not re.fullmatch("[0-9a-f]{32}", data.get("device") or "")):
         raise ValueError("无法核实 MindHub 设置，已暂停自动保存")
     return data
@@ -62,10 +64,13 @@ def configure(home, req):
         raise ValueError("请明确是否开启保存")
     current = settings(home)
     enabled = req["enabled"]
+    independent = req.get("independent", current["independent"])
+    if type(independent) is not bool:
+        raise ValueError("请明确是否保存独立记忆")
     value = req.get("directory", current["directory"])
     if enabled or value != current["directory"]:
         value = str(location(home, value, writing=enabled))
-    result = dict(enabled=enabled, directory=value, device=current["device"] or uuid.uuid4().hex)
+    result = dict(enabled=enabled, independent=independent, directory=value, device=current["device"] or uuid.uuid4().hex)
     save(prefs_file(home), native.dump(result))
     return result
 
@@ -127,6 +132,19 @@ def memory_texts(root, ids):
     return found
 
 
+def unmatched_memories(root, ids):
+    """Count excluded thread IDs only. Do not read bodies from unassigned chats."""
+    unmatched = set()
+    for name in ("memories_v2_1.sqlite", "memories_1.sqlite"):
+        path = root / name
+        if path.is_file() and path.resolve() == path:
+            with database(path) as db:
+                unmatched.update(tid for (tid,) in db.execute(
+                    """SELECT thread_id FROM stage1_outputs WHERE selected_for_phase2=1
+                       AND (length(raw_memory)>0 OR length(rollout_summary)>0)""") if tid and tid not in ids)
+    return len(unmatched)
+
+
 def text_messages(root, row):
     if row["history_mode"] == "legacy":
         with database(root / "state_5.sqlite") as db:
@@ -153,10 +171,11 @@ def payload(home, member, rows, bound, links, warnings, previous):
         origin = mapped[0] if mapped else catalog.key("hub-thread", mid, tid)
         try:
             messages = text_messages(root, row)
-        except catalog.ERRORS:
+        except catalog.ERRORS as exc:
             old = [c for c in previous if c["origin"] == origin]
             chats.extend(old)
-            warnings.append(member["name"] + " · 一条会话无法核实，" + ("保留旧记录" if old else "已跳过"))
+            cause = str(exc) if type(exc) is ValueError else "会话记录暂时不可用"
+            warnings.append(f'{member["name"]} · 会话 …{tid[-8:]} · {cause}，' + ("保留旧记录" if old else "已跳过"))
             messages = []
         if mapped and mapped[1] == "memory" and messages and messages[0][1] == MEMORY_PROMPT:
             # Port the memory itself, never a copy of the memory wrapper.
@@ -178,6 +197,9 @@ def payload(home, member, rows, bound, links, warnings, previous):
 
 
 def snapshot_id(device, project):
+    if project == hub_memory.SCOPE:
+        # Older clients ignore this namespace rather than treating it as a project.
+        return hub_memory.PREFIX + catalog.key("mindhub-independent", device)
     return catalog.key("mindhub-v1", device, project)
 
 
@@ -191,13 +213,17 @@ def checked(path):
         raise ValueError("目录记录过大")
     packet = json.loads(raw.decode("utf8"))
     data = packet["data"]
-    if (packet["version"] != VERSION or not HASH.fullmatch(path.stem)
+    if (packet["version"] != VERSION
             or not HASH.fullmatch(data["project"]) or not re.fullmatch("[0-9a-f]{32}", packet["device"])
             or path.stem != snapshot_id(packet["device"], data["project"])
             or type(packet["savedAt"]) is not int or not 0 <= packet["savedAt"] < 10**14
             or packet["digest"] != catalog.key(VERSION, packet["device"], packet["savedAt"], data)
             or not isinstance(data["chats"], list) or not isinstance(data["memories"], list)):
         raise ValueError("目录记录不完整或校验失败")
+    if data["project"] == hub_memory.SCOPE and (
+            data["name"] != hub_memory.NAME or data["chats"] or not data["memories"]
+            or set(data) != {"name", "project", "chats", "memories"}):
+        raise ValueError("独立记忆记录不完整")
     def valid(text, limit=None):
         return isinstance(text, str) and bool(text.strip()) and (not limit or len(text) <= limit) and redact(text) == text
     if not valid(data["name"], 160):
@@ -217,7 +243,8 @@ def checked(path):
             raise ValueError("重复会话")
         seen.add(key)
     for memo in data["memories"]:
-        if (not valid(memo["text"]) or memo["origin"] != catalog.key("hub-memory", memo["text"])
+        if (set(memo) != {"text", "origin"} or not valid(memo["text"])
+                or memo["origin"] != catalog.key("hub-memory", memo["text"])
                 or memo["origin"] in seen):
             raise ValueError("目录记忆格式异常")
         seen.add(memo["origin"])
@@ -262,11 +289,14 @@ def save_projects(home):
     if root.resolve() != root or not (root / sidebar.DESKTOP).is_file():
         raise ValueError("未找到可核对项目归属的本机 Codex 桌面索引")
     bound, links = bindings(home)
-    result = dict(enabled=True, written=0, chats=0, memories=0, projects=0, warnings=[])
+    result = dict(enabled=True, written=0, chats=0, turns=0, memories=0, projects=0,
+                  independent=0, independentUpdated=False, warnings=[])
+    eligible = set()
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     for member, rows in catalog.entries_for(home, "codex"):
         if not all(wsl_local.local_path(p) for p in member["roots"]):
             continue
+        eligible.update(r["id"] for r in rows)
         try:
             warnings = []
             mid = member["id"]
@@ -281,16 +311,39 @@ def save_projects(home):
                 raise ValueError("保存设置已变化")
             result["written"] += int(publish(folder, pref["device"], data, old))
             result["chats"] += len(data["chats"])
+            result["turns"] += sum(len(sync_engine.turns(chat["messages"])) for chat in data["chats"])
             result["memories"] += len(data["memories"])
             result["projects"] += 1
         except catalog.ERRORS as exc:
             reason = str(exc) if type(exc) is ValueError else "项目历史、记忆或目录暂时不可用"
             result["warnings"].append(member["name"] + " · 未更新，" + reason)
+    if pref["independent"]:
+        try:
+            memories, owners = hub_memory.collect(root, eligible)
+            if memories:
+                path = folder / (snapshot_id(pref["device"], hub_memory.SCOPE) + ".json")
+                old = checked(path) if os.path.lexists(path) else None
+                data = dict(project=hub_memory.SCOPE, name=hub_memory.NAME, chats=[], memories=memories)
+                if settings(home) != pref or folder.resolve() != folder:
+                    raise ValueError("保存设置已变化")
+                result["independentUpdated"] = publish(folder, pref["device"], data, old)
+                result["independent"] = len(memories)
+                eligible.update(owners)
+        except (*catalog.ERRORS, RecursionError):
+            result["warnings"].append("独立记忆未更新，请检查本机记忆库和目录文件")
+    try:
+        result["unmatchedMemories"] = unmatched_memories(root, eligible)
+    except catalog.ERRORS:
+        result["warnings"].append("未能核对项目外的记忆数量")
     return result
 
 
+def valid_key(key):
+    return isinstance(key, str) and HASH.fullmatch(key.removeprefix(hub_memory.PREFIX))
+
+
 def read_snapshot(folder, key):
-    if not isinstance(key, str) or not HASH.fullmatch(key):
+    if not valid_key(key):
         raise ValueError("无效的目录记录编号")
     try:
         return checked(folder / (key + ".json"))
@@ -302,11 +355,11 @@ def browse(home, folder):
     device = settings(home)["device"]
     bound, _ = bindings(home)
     destinations = {key: dest for key, dest in bound.values()}
-    projects, warnings = [], []
+    projects, independent, warnings = [], [], []
     if not folder.is_dir():
         raise ValueError("目录尚不存在，请先保存或完成文件同步")
     for path in folder.glob("*.json"):
-        if not HASH.fullmatch(path.stem):
+        if not valid_key(path.stem):
             continue
         try:
             entry = read_snapshot(folder, path.stem)
@@ -314,12 +367,19 @@ def browse(home, folder):
             warnings.append(path.stem[:8] + " · 文件不完整或已损坏，已跳过")
             continue
         data = entry["data"]
-        projects.append(dict(id=path.stem, device=entry["device"][:8], local=entry["device"] == device,
+        if data["project"] == hub_memory.SCOPE:
+            independent.append(dict(id=path.stem, device=entry["device"][:8], local=entry["device"] == device,
+                                    independent=True, name=hub_memory.NAME, savedAt=entry["savedAt"],
+                                    memories=len(data["memories"])))
+            continue
+        projects.append(dict(id=path.stem, agent="codex", device=entry["device"][:8], local=entry["device"] == device,
                              name=data["name"], savedAt=entry["savedAt"], project=data["project"][:8],
                              destination=destinations.get(data["project"], ""),
+                             turns=sum(len(sync_engine.turns(chat["messages"])) for chat in data["chats"]),
                              chats=len(data["chats"]), memories=len(data["memories"])))
     projects.sort(key=lambda r: (r["local"], -r["savedAt"], r["name"]))
-    return dict(projects=projects, warnings=warnings)
+    independent.sort(key=lambda r: (r["local"], -r["savedAt"]))
+    return dict(projects=projects, independent=independent, warnings=warnings)
 
 
 def dispatch(home, req):
@@ -335,6 +395,8 @@ def dispatch(home, req):
         return browse(home, folder)
     from . import hub_import
     packet = read_snapshot(folder, req["snapshot"])
+    if packet["data"]["project"] == hub_memory.SCOPE:
+        return hub_memory.exchange(home, folder, req, packet)
     if op == "hubRead":
         return dict(rows=hub_import.selected(packet["data"], {}), revision=packet["digest"])
     if "revision" in req and req["revision"] != packet["digest"]:

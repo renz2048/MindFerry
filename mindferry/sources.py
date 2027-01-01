@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -71,24 +73,125 @@ def codex_item(item):
     return None, ""
 
 
-def paginated(db, thread):
-    rows = db.execute("""
-        SELECT i.item_json FROM thread_items i
-        JOIN thread_turns t USING(thread_id,turn_id)
-        WHERE i.thread_id=? AND t.status='completed'
-          AND (i.item_type='userMessage' OR
-               (i.item_type='agentMessage' AND i.item_id=t.final_agent_item_id))
-        ORDER BY t.rollout_ordinal,i.rollout_ordinal
-    """, (thread,))
-    return [(role, body) for role, body in
-            (codex_item(json.loads(r[0])) for r in rows) if body]
+def session_file(root, path, tid):
+    """Normalize the Win32 extended prefix before comparing a path to the sessions root."""
+    path = Path(normal_path(path))
+    base = root / "sessions"
+    if (not path.is_absolute() or not path.is_relative_to(base) or tid not in path.name
+            or path.resolve() != path or path.is_symlink() or not path.is_file()
+            or path.stat().st_nlink != 1):
+        raise ValueError("会话路径异常")
+    return path
+
+
+def segment_header(root, path, row):
+    path = session_file(root, path, row["id"])
+    if path.suffix == ".zst":
+        try:
+            from compression import zstd
+        except ImportError:
+            try:
+                import zstandard as zstd
+            except ImportError as exc:
+                raise ValueError("无法解压 Codex 分段历史") from exc
+        opener = zstd.open
+    else:
+        opener = open
+    try:
+        with opener(path, "rb") as stream, io.BufferedReader(stream) as file:
+            header = json.loads(file.readline(4 * 1024 * 1024))
+    except Exception as exc:
+        raise ValueError("无法读取 Codex 分段历史头") from exc
+    meta = header["payload"]
+    if (header.get("type") != "session_meta" or meta["id"] != row["id"]
+            or meta.get("session_id", row["id"]) != row["id"]
+            or meta.get("history_mode") != "paginated" or meta.get("thread_source") != "user"
+            or canonical(meta["cwd"]) != canonical(row["cwd"])):
+        raise ValueError("Codex 分段历史的会话或目录不匹配")
+    return meta.get("history_base")
+
+
+def history_segments(root, row):
+    """Follow only the indexed branch and its declared retained prefix, oldest first."""
+    tid = row["id"]
+    raw = row["rollout_path"] if "rollout_path" in row.keys() else None
+    path = Path(normal_path(raw or ""))
+    suffix = path.name.removesuffix(".zst").removesuffix(".jsonl")
+    if tid + "_" not in suffix:
+        return [(tid, None)]
+    uuid = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    if not re.fullmatch(uuid, tid):
+        raise ValueError("分段会话编号异常")
+    head, _, segment = suffix.rpartition(tid + "_")
+    if not head.startswith("rollout-") or not re.fullmatch(uuid, segment):
+        raise ValueError("分段历史文件名异常")
+    if not path.exists() and path.suffix == ".jsonl":
+        path = Path(str(path) + ".zst")
+    chain, seen, cutoff = [], set(), None
+    while True:
+        if segment in seen or len(chain) >= 256:
+            raise ValueError("Codex 历史分段循环或过长")
+        seen.add(segment)
+        chain.append((segment, cutoff))
+        base = segment_header(root, path, row)
+        if base is None:
+            break
+        segment, end, offset = base["thread_id"], base["end_ordinal_exclusive"], base["end_byte_offset"]
+        if (not re.fullmatch(uuid, segment) or type(end) is not int or type(offset) is not int
+                or end < 0 or offset < 0 or (cutoff and end > cutoff[0])):
+            raise ValueError("Codex 分段历史边界无效")
+        cutoff = end, offset
+        key = tid if segment == tid else tid + "_" + segment
+        matches = [p for p in (root / "sessions").rglob("rollout-*-" + key + ".jsonl*")
+                   if p.name.endswith(("-" + key + ".jsonl", "-" + key + ".jsonl.zst"))]
+        if len(matches) != 1:
+            raise ValueError("找不到唯一的 Codex 前序分段")
+        path = matches[0]
+    with database(root / "state_5.sqlite") as db:
+        if any(s != tid and db.execute("SELECT 1 FROM threads WHERE id=?", (s,)).fetchone()
+               for s, _ in chain):
+            raise ValueError("历史分段已登记为独立会话，无法核实归属")
+    return list(reversed(chain))
+
+
+def paginated(db, root, row, *, complete_only=True):
+    messages = []
+    for segment, cutoff in history_segments(root, row):
+        if segment != row["id"] and not db.execute(
+                "SELECT 1 FROM thread_turns WHERE thread_id=? LIMIT 1", (segment,)).fetchone():
+            raise ValueError("分段历史尚未就绪")
+        boundary = ""
+        params = [segment]
+        if cutoff:
+            boundary = """ AND t.rollout_ordinal < ? AND t.rollout_end_ordinal <= ?
+                           AND t.rollout_end_byte_offset <= ?"""
+            params.extend([cutoff[0], *cutoff])
+        records = db.execute("""SELECT t.turn_id,t.final_agent_item_id,i.item_id,i.item_json
+            FROM thread_turns t LEFT JOIN thread_items i ON i.thread_id=t.thread_id
+              AND i.turn_id=t.turn_id AND (i.item_type='userMessage'
+              OR (i.item_type='agentMessage' AND i.item_id=t.final_agent_item_id))
+            WHERE t.thread_id=? AND t.status='completed'""" + boundary +
+            " ORDER BY t.rollout_ordinal,i.rollout_ordinal", params)
+        turns = {}
+        for turn_id, final, mid, raw in records:
+            if complete_only and (not final or raw is None):
+                continue
+            role, text = codex_item(json.loads(raw))
+            if not text or not final or (role == "助手") != (mid == final):
+                raise ValueError("轮次不完整")
+            turns.setdefault(turn_id, []).append((role, text))
+        for turn in turns.values():
+            if len(turn) < 2 or turn[-1][0] != "助手" or any(role != "用户" for role, _ in turn[:-1]):
+                if complete_only:
+                    continue
+                raise ValueError("最终答复无法核实")
+            messages.extend(turn)
+    return messages
 
 
 def legacy(root, row, project):
     """Replay completed UI events only. Never copy the model input stream."""
-    path = Path(row["rollout_path"]).resolve()
-    if not path.is_relative_to((root / "sessions").resolve()) or row["id"] not in path.name:
-        raise ValueError("会话路径异常")
+    path = session_file(root, row["rollout_path"], row["id"])
     turns, current = [], []
     visible_users, answer = None, None
     with path.open(encoding="utf-8-sig") as file:
@@ -180,7 +283,7 @@ def codex(root, project):
     if modern:
         with database(root / "thread_history_1.sqlite") as history:
             for row in modern:
-                messages = paginated(history, row["id"])
+                messages = paginated(history, root, row)
                 if messages:
                     result.chats.append(Chat(row["id"], row["updated_at"] * 1000, messages, row["label"]))
     for row in rows:

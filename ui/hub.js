@@ -1,6 +1,6 @@
 // The adapter rechecks its persisted opt-in on every save, including background ticks.
 export function hubController(send, notify) {
-  let state = { enabled: false, directory: '', busy: false, ready: false, result: null, error: '' }
+  let state = { enabled: false, independent: false, directory: '', busy: false, ready: false, result: null, error: '' }
   const set = patch => { state = { ...state, ...patch }; notify(state) }
   async function run(work) {
     if (state.busy) return
@@ -21,8 +21,8 @@ export function hubController(send, notify) {
       set({ ...await send('hubSettings'), ready: true })
       await save()
     }),
-    configure: (directory, enabled) => run(async () => {
-      set({ ...await send('hubConfigure', { directory, enabled }), result: null, ready: true })
+    configure: (directory, enabled, independent = state.independent) => run(async () => {
+      set({ ...await send('hubConfigure', { directory, enabled, independent }), result: null, ready: true })
       await save()
     }),
     tick: () => state.enabled && run(save)

@@ -57,3 +57,16 @@ test('periodic saves never overlap and a disabled backend takes precedence', asy
   await first
   assert.equal(control.snapshot().enabled, false)
 })
+
+test('independent memory is opt-in and survives changing the save folder', async () => {
+  const { control } = setup(false)
+  await control.start()
+  assert.equal(control.snapshot().independent, false)
+  await control.configure('D:/MindHub', true, true)
+  assert.equal(control.snapshot().independent, true)
+  await control.configure('D:/Moved', true)
+  assert.equal(control.snapshot().independent, true)
+  await control.configure('D:/Moved', true, false)
+  assert.equal(control.snapshot().independent, false)
+  assert.equal(control.snapshot().enabled, true)
+})

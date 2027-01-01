@@ -92,6 +92,130 @@ class MindHub(unittest.TestCase):
         self.assertEqual(file.read_bytes(), before)
         self.assertTrue(self.browse(False)["projects"][0]["local"])
 
+    def test_extended_legacy_path_is_read_but_cannot_escape_sessions(self):
+        from mindferry import catalog, conversation_store
+        with closing(sqlite3.connect(self.c / "state_5.sqlite")) as db, db:
+            log = db.execute("SELECT rollout_path FROM threads").fetchone()[0]
+            db.execute("UPDATE threads SET rollout_path=?", ("\\\\?\\" + log,))
+        saved = self.enable()
+        self.assertEqual(saved["chats"], 1, saved)
+        self.assertFalse(saved["warnings"])
+        member, _ = next(catalog.entries_for(self.home, "codex"))
+        self.assertEqual(conversation_store.read(self.home, member, self.source)[0], ("用户", "请继续"))
+        self.assertEqual(len(conversation_store.seal(self.home, member, self.source)), 64)
+        outside = self.home / Path(log).name
+        shutil.copyfile(log, outside)
+        with closing(sqlite3.connect(self.c / "state_5.sqlite")) as db, db:
+            db.execute("UPDATE threads SET rollout_path=?", ("\\\\?\\" + str(outside),))
+        with self.assertRaisesRegex(ValueError, "路径"):
+            self.bridge.read_source("codex")
+
+    def segmented_history(self, *, bad=False, detached=False):
+        first = "12345678-aaaa-4444-8888-111122223333"
+        active = "12345678-aaaa-4444-8888-444455556666"
+        orphan = "12345678-aaaa-4444-8888-777788889999"
+        folder = self.c / "sessions/2027/01/01"
+        folder.mkdir(parents=True, exist_ok=True)
+        for segment in (first, active, orphan):
+            file = folder / f"rollout-2027-01-01T12-30-00-{self.source}_{segment}.jsonl"
+            meta = dict(id=self.source, session_id=self.source, history_mode="paginated",
+                        thread_source="user", cwd=str(self.other if bad and segment == first else self.project))
+            if segment == active and not detached:
+                meta["history_base"] = dict(thread_id=first, end_ordinal_exclusive=11, end_byte_offset=900)
+            file.write_text(json.dumps(dict(type="session_meta", payload=meta)) + "\n" + " " * 1000)
+            if segment == active:
+                with closing(sqlite3.connect(self.c / "state_5.sqlite")) as db, db:
+                    db.execute("UPDATE threads SET history_mode='paginated',rollout_path=?", ("\\\\?\\" + str(file),))
+        with closing(sqlite3.connect(self.c / "thread_history_1.sqlite")) as db, db:
+            db.executescript("""
+                CREATE TABLE thread_turns(thread_id,turn_id,status,final_agent_item_id,rollout_ordinal,
+                                          rollout_end_ordinal,rollout_end_byte_offset);
+                CREATE TABLE thread_items(thread_id,turn_id,item_id,item_type,item_json,rollout_ordinal);
+            """)
+            for tid, start, answer in ((self.source, 1, "不应拼接旧根"), (first, 1, "保留前段"),
+                                       (first, 11, "已撤回"), (orphan, 21, "其他分支"), (active, 12, "当前段")):
+                db.execute("INSERT INTO thread_turns VALUES(?,?,'completed','a',?,?,?)",
+                           (tid, start, start, start+8, start*100+600))
+                for i, (key, msg) in enumerate((
+                    ("u", dict(type="userMessage", content=[dict(type="text", text="问题")])),
+                    ("progress", dict(type="agentMessage", text="进度", phase="commentary")),
+                    ("a", dict(type="agentMessage", text=answer, phase="final_answer")))):
+                    db.execute("INSERT INTO thread_items VALUES(?,?,?,?,?,?)",
+                               (tid, start, key, msg["type"], json.dumps(msg), start+i+1))
+        return first, active
+
+    def test_segmented_session_uses_active_chain_and_keeps_only_retained_turns(self):
+        self.segmented_history()
+        result = self.enable()
+        self.assertEqual(result["chats"], 1, result)
+        expected = [["用户", "问题"], ["助手", "保留前段"], ["用户", "问题"], ["助手", "当前段"]]
+        self.assertEqual(self.preview()[1]["rows"][0]["messages"], expected)
+        self.assertEqual(self.bridge.read_source("codex").chats[0].messages, list(map(tuple, expected)))
+        self.assertEqual(self.api("hubSave")["written"], 0)
+
+    def test_segment_without_history_base_does_not_inherit_stale_root(self):
+        self.segmented_history(detached=True)
+        self.enable()
+        self.assertEqual(self.preview()[1]["rows"][0]["messages"], [["用户", "问题"], ["助手", "当前段"]])
+
+    def test_missing_projection_does_not_shorten_existing_snapshot(self):
+        first, active = self.segmented_history()
+        self.enable()
+        path, = self.hub.glob("*.json")
+        previous = path.read_bytes()
+        with closing(sqlite3.connect(self.c / "thread_history_1.sqlite")) as db, db:
+            db.execute("DELETE FROM thread_turns WHERE thread_id=?", (active,))
+        saved = self.api("hubSave")
+        self.assertTrue(saved["warnings"])
+        self.assertEqual(path.read_bytes(), previous)
+
+    def test_history_base_cannot_borrow_a_different_registered_thread(self):
+        first, active = self.segmented_history()
+        with closing(sqlite3.connect(self.c / "state_5.sqlite")) as db, db:
+            db.execute("INSERT INTO threads(id,history_mode,thread_source,archived) VALUES(?,'paginated','user',1)",
+                       (first,))
+        result = self.enable()
+        self.assertTrue(result["warnings"])
+        self.assertEqual(result["chats"], 0)
+
+    def test_compressed_parent_is_read_and_cyclic_reference_is_rejected(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            import zstandard as zstd
+        first, active = self.segmented_history()
+        parent, = (self.c / "sessions").rglob("*_" + first + ".jsonl")
+        compressed = parent.with_suffix(".jsonl.zst")
+        with zstd.open(compressed, "wb") as file:
+            file.write(parent.read_bytes())
+        parent.unlink()
+        self.assertEqual(self.enable()["turns"], 2)
+        current, = (self.c / "sessions").rglob("*_" + active + ".jsonl")
+        current.write_bytes(current.read_bytes().replace(first.encode(), active.encode()))
+        self.assertTrue(self.api("hubSave")["warnings"])
+        self.assertEqual(self.browse()["projects"][0]["turns"], 2)
+
+    def test_segment_in_another_workspace_fails_closed_without_leaking_history(self):
+        self.segmented_history(bad=True)
+        saved = self.enable()
+        self.assertEqual(saved["chats"], 0)
+        self.assertTrue(saved["warnings"])
+        # Independent memory with the correct thread ID remains exportable.
+        self.assertEqual(saved["memories"], 1)
+        self.assertNotIn("保留前段", str(self.preview()[1]))
+        self.assertNotIn("当前段", str(self.preview()[1]))
+
+    def test_memory_from_unassigned_thread_is_explained_without_exporting_it(self):
+        with closing(sqlite3.connect(self.c / "memories_1.sqlite")) as db, db:
+            db.execute("UPDATE stage1_outputs SET thread_id='loose'")
+        saved = self.enable()
+        self.assertEqual(saved["memories"], 0)
+        self.assertEqual(saved["unmatchedMemories"], 1)
+        self.assertNotIn("使用中文", str(self.preview()[1]))
+        item, = self.browse()["projects"]
+        self.assertEqual(item["agent"], "codex")
+        self.assertEqual(item["turns"], 1)
+
     def test_other_machine_can_browse_without_enabling_and_restore_with_remapped_path(self):
         self.enable()
         mirror = self.other / "收到的目录"

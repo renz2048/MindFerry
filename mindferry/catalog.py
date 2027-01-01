@@ -90,7 +90,7 @@ def codex_members(root, db, projects):
             if len(matches) > 1:
                 raise ValueError("本地主机映射不唯一")
             mapping = matches[0] if matches else {}
-    rows = db.execute("""SELECT id,cwd,project_id,history_mode,coalesce(name,title,'') AS label
+    rows = db.execute("""SELECT id,cwd,project_id,history_mode,rollout_path,coalesce(name,title,'') AS label
                          FROM threads WHERE archived=0 AND thread_source='user' AND agent_role IS NULL
                          AND memory_mode='enabled' AND cwd IS NOT NULL""")
     for row in rows:
@@ -257,28 +257,7 @@ def codex_text(root, row, *, complete_only=False):
     if row["history_mode"] != "paginated":
         raise ValueError("旧历史与未知格式需另行核对")
     with database(root / "thread_history_1.sqlite") as db:
-        records = db.execute("""SELECT t.turn_id,t.final_agent_item_id,i.item_id,i.item_json
-            FROM thread_turns t LEFT JOIN thread_items i ON i.thread_id=t.thread_id
-              AND i.turn_id=t.turn_id AND (i.item_type='userMessage'
-              OR (i.item_type='agentMessage' AND i.item_id=t.final_agent_item_id))
-            WHERE t.thread_id=? AND t.status='completed'
-            ORDER BY t.rollout_ordinal,i.rollout_ordinal""", (row["id"],))
-        turns = defaultdict(list)
-        for tid, final, mid, raw in records:
-            if complete_only and (not final or raw is None):
-                continue
-            role, text = sources.codex_item(json.loads(raw))
-            if not text or not final or (role == "助手") != (mid == final):
-                raise ValueError("轮次不完整")
-            turns[tid].append((role, text))
-    result = []
-    for turn in turns.values():
-        if len(turn) < 2 or turn[-1][0] != "助手" or any(role != "用户" for role, _ in turn[:-1]):
-            if complete_only:
-                continue
-            raise ValueError("最终答复无法核实")
-        result.extend(turn)
-    return result
+        return sources.paginated(db, root, row, complete_only=complete_only)
 
 
 def zcode_text(root, row):
