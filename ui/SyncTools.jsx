@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
+import { agents as names } from './agents.js'
 import './syncTools.css'
 
-const names = { codex: 'Codex', zcode: 'ZCode', dsh: 'DSH', workbuddy: 'WorkBuddy' }
 const states = {
   new: '新建副本', append: '追加轮次', conflict: '分支待处理', skip: '已跳过', fork: '另建分支',
   verified: '已核对', blocked: '已暂停', failed: '未完成', offline: '离线', recover: '补记回执', covered: '同批已包含', waiting: '待退出'
@@ -27,7 +27,7 @@ export function NativeReview({ group, plan, send, run, busy, back, finish, initi
       '请退出接收端。写入前会备份。DSH 与 WorkBuddy 为实验性支持，续聊可能触发日志上传、索引或记忆提取。'}</div>
     <section className="groupContent paper syncBody">
       {result.items.map(d => <details key={d.id} className="doc">
-        <summary>{d.origin} · {d.title}　查看来源正文</summary>
+        <summary>{d.origin} · {d.title}　查看来源正文{d.notice && ' · ' + d.notice}</summary>
         {d.messages.map(([role, text], i) => <p key={i}><b>{role}</b>　{text}</p>)}
       </details>)}
       {result.targets.map(row => {
@@ -83,7 +83,8 @@ export function Extensions({ group, online, send, run, busy, back, finish }) {
   const targetsList = group.members.filter(m => m.id !== member && !m.wsl && online.has(m.id) && ['both','receive'].includes(m.role))
   const shown = data?.items.filter(x => [x.name, x.kind, x.scope, x.package].join(' ').toLowerCase().includes(query.toLowerCase())) || []
   const enabled = !busy && picked.length && targets.length
-  const canInstall = enabled && data?.items.filter(x => picked.includes(x.id)).every(x => x.installable)
+  const canInstall = enabled && data?.items.filter(x => picked.includes(x.id)).every(x => x.installable &&
+    (x.kind !== 'mcp' || targets.every(id => ['codex', 'zcode'].includes(online.get(id)?.agent))))
   const preview = install => run(async () => {
     const next = await send('extensionPreview', { ...scope, selected: picked, targets, install })
     setInstall(install)
@@ -136,6 +137,9 @@ export function Extensions({ group, online, send, run, busy, back, finish }) {
       {!targetsList.length && <small>没有可接收的本机成员</small>}
     </div>
     <section className="groupContent paper">
+      {online.get(member)?.agent === 'antigravity' && <div className="extensionCount">
+        扫描本机内置、用户、项目及插件声明。同名入口按来源保留，清单不代表已启用。MCP 仅支持清单。
+      </div>}
       {data && <div className="extensionCount">共 {data.items.length} 项　较上次扫描新增 {data.diff.added.length}，变化 {data.diff.changed.length}，减少 {data.diff.removed.length}</div>}
       {shown.map(x => <label key={x.id} className="extensionChoice">
         <input type="checkbox" checked={picked.includes(x.id)} disabled={busy} onChange={() => setPicked(toggle(picked,x.id))}/>

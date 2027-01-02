@@ -43,7 +43,7 @@ def location(home, value, *, writing=False):
     path = Path(value)
     if (not path.name or path.resolve() != path or home.is_relative_to(path)
             or any(path.is_relative_to(home / key) for key in
-                   (".codex", ".mindferry", ".zcode", ".workbuddy", ".dsh", ".ssh", ".agents"))):
+                   (".codex", ".mindferry", ".zcode", ".workbuddy", ".dsh", ".gemini", ".ssh", ".agents"))):
         raise ValueError("请选择独立的 MindHub 目录，避开用户根目录、链接和客户端数据")
     for part in path.parts[1:]:
         wsl_local.valid_component(part)

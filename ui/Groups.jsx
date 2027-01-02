@@ -3,10 +3,9 @@ import { Settings } from './Settings.jsx'
 import { Extensions, NativeReview } from './SyncTools.jsx'
 import { WslContinue } from './WslContinue.jsx'
 import { HubButton } from './MindHub.jsx'
+import { agents, marks, handoffOnly } from './agents.js'
 import './groups.css'
 
-const agents = { codex: 'Codex', zcode: 'ZCode', dsh: 'DSH', workbuddy: 'WorkBuddy' }
-const marks = { codex: '›_', zcode: 'Z', dsh: 'D', workbuddy: 'W' }
 const roles = { both: '参与同步', send: '仅提供', receive: '仅接收', paused: '暂停' }
 const labels = {
   new: '待生成', verified: '已核对', recover: '待补回执', offline: '成员离线',
@@ -25,6 +24,7 @@ function ProjectInfo({ item }) {
     <strong title={item.name}>{item.name}</strong>
     <small title={item.reason || item.scope}>{item.scope}
       {item.count != null && ' · ' + item.count + ' 条登记'}
+      {item.agent === 'antigravity' && ' · 接收仅限交接文件'}
       {item.connected === false && ' · 不可用'}</small>
     <div title={fullPath(item)}>{fullPath(item)}</div>
   </div>
@@ -90,6 +90,7 @@ function Sources({ member, view, chosen, setChosen }) {
   const active = results.find(r => r.id === focus) || results[0]
   return <>
     <div className="groupHint">{agents[member.agent]} · {member.name}　请检查实际正文，含其他成员私密上下文的内容请改用独立摘要。</div>
+    {member.agent === 'antigravity' && <small>仅提取空闲会话中的用户请求和末条答复。运行中的会话请在结束后重新读取。暂不读取独立记忆。</small>}
     {view.warnings.length > 0 && <div className="error">{view.warnings.join(' · ')}</div>}
     <section className="panels">
       <div className="items">
@@ -103,12 +104,13 @@ function Sources({ member, view, chosen, setChosen }) {
                 else next[r.id] = { source: member.id, id: r.id, revision: r.revision, kind: r.kind }
                 setChosen(next); setFocus(r.id)
               }}/>
-            <button onClick={() => setFocus(r.id)}><b>{r.title}</b><small>{kinds[r.kind]} · {r.body.length} 字</small></button>
+            <button onClick={() => setFocus(r.id)}><b>{r.title}</b><small>{kinds[r.kind]}{member.agent === 'antigravity' && r.messages && ' · ' + r.messages.length / 2 + ' 轮'} · {r.body.length} 字</small></button>
           </div>)}
           {!results.length && <div className="empty">没有可选内容</div>}
         </div>
       </div>
-      <article key={active?.id}>{active && <><h3>{active.title}</h3><p>{active.body}</p></>}</article>
+      <article key={active?.id}>{active && <><h3>{active.title}</h3>
+        {active.notice && <div className="error">{active.notice}</div>}<p>{active.body}</p></>}</article>
     </section>
   </>
 }
@@ -117,7 +119,7 @@ function Review({ group, rows, items = [], records, onRead, busy }) {
   return <section className="groupContent paper reviewPaper">
     {records && <p className="groupHint">最近 50 份本地材料，已重新检查文件。可复制路径，按需交给对应成员。</p>}
     {items.map(item => <details className="doc" key={item.id}>
-      <summary>{item.origin} · {kinds[item.kind]}　{item.title}</summary>
+      <summary>{item.origin} · {kinds[item.kind]}　{item.title}{item.notice && ' · ' + item.notice}</summary>
       <p>{item.body}</p>
     </details>)}
     {!rows.length && <div className="empty">该组还没有交接记录。</div>}
@@ -292,7 +294,8 @@ export function Groups({ request, Brand, Icon, onImport }) {
     })
   }
   const selectedCount = selections.length + (note.trim() ? 1 : 0)
-  const nativeReady = targets.length && selections.length && !note.trim() && selections.every(s => s.kind === 'chat')
+  const fileOnly = handoffOnly(targets, online)
+  const nativeReady = !fileOnly && targets.length && selections.length && !note.trim() && selections.every(s => s.kind === 'chat')
   const selectedWsl = selections.length && online.get(selections[0].source)
   const localResume = selectedWsl?.wsl && !note.trim() && selections.every(s =>
     s.kind === 'chat' && s.source === selectedWsl.id) && (!targets.length || (targets.length === 1 &&
@@ -359,7 +362,8 @@ export function Groups({ request, Brand, Icon, onImport }) {
         </section>
       </>}
       {screen === 'group' && <>
-        <div className="groupHint">{localResume ?
+        <div className="groupHint">{fileOnly ?
+          'Antigravity 接收会话时请使用交接文件。要向其他成员写入原生会话，请取消勾选 Antigravity 后单独同步。' : localResume ?
           <button className="soft" disabled={locked} onClick={() => previewWsl(selectedWsl, selections)}>
             将选中的 {selections.length} 条 WSL 会话接续到本机 Codex</button> :
           '要在目标客户端继续对话，勾选会话和接收成员后点「原生同步」。交接文件仅供手动查看。'}</div>
@@ -402,7 +406,8 @@ export function Groups({ request, Brand, Icon, onImport }) {
         <article className="paper"><p>{material.body}</p></article>
       </>}
       {['review','result'].includes(screen) && <>
-        <div className="groupHint">{screen === 'review' ? '只生成本机明文文件，不会在接收端创建会话。请核对共享范围与敏感信息。' :
+        <div className="groupHint">{screen === 'review' ? '只生成本机明文文件，不会在接收端创建会话。请核对共享范围与敏感信息。' : fileOnly ?
+          '展开「本机路径」，在 Antigravity 对应项目的新会话中附加已核对的文件，作为接续参考。' :
           '已核对表示文件可回读。尚未写入接收端会话。可复制文件路径，或返回同步组使用原生同步。'}</div>
         <Review group={group} rows={review.deliveries} items={review.items}/>
       </>}
@@ -417,7 +422,7 @@ export function Groups({ request, Brand, Icon, onImport }) {
         </>}
         {screen === 'group' && <>
           <div><b>已选 {selectedCount} 项内容 · {targets.length} 个接收成员</b>
-            <small>{nativeReady ? '原生同步会把会话写入接收端。' : '仅选会话和接收者可原生同步。'}</small></div>
+            <small>{fileOnly ? '本次生成本地交接文件。' : nativeReady ? '原生同步会把会话写入接收端。' : '仅选会话和接收者可原生同步。'}</small></div>
           {dirty && <button disabled={locked} onClick={clear}>清空选择</button>}
           <button className={nativeReady ? 'soft' : 'primary'} disabled={locked || !targets.length || !selectedCount}
             title="生成 .txt 文件，不写入客户端会话"

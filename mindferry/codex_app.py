@@ -87,7 +87,7 @@ class Server:
         self.proc = subprocess.Popen([executable(), "app-server"], cwd=self.home, env=environment(self.home),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=HIDDEN)
         try:
-            hello = self.call("initialize", clientInfo=dict(name="mindferry", title="MindFerry", version="0.5.3"),
+            hello = self.call("initialize", clientInfo=dict(name="mindferry", title="MindFerry", version="0.5.4"),
                               capabilities=dict(experimentalApi=True))
             if canonical(hello["codexHome"]) != canonical(self.root):
                 raise ValueError("Codex 服务使用了其他数据目录，已停止")

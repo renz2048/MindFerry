@@ -9,7 +9,7 @@ from .native import dump
 from .sources import fingerprint
 from .bridge import redact
 
-SKILLS = {"codex": ".agents/skills", "zcode": ".zcode/skills",
+SKILLS = {"codex": ".agents/skills", "zcode": ".zcode/skills", "antigravity": ".agents/skills",
           "dsh": ".dsh/skills", "workbuddy": ".codebuddy/skills"}
 PLUGINS = {"codex": ".codex/plugins/cache", "zcode": ".zcode/cli/plugins/cache",
            "workbuddy": ".workbuddy/plugins/cache"}
@@ -20,7 +20,7 @@ def usable(path):
     return path.resolve() == path and not path.is_symlink()
 
 
-def metadata(path):
+def metadata(path, *, jsonc=False):
     if not path.is_file() or not usable(path) or path.stat().st_size > 2000000:
         return {}
     try:
@@ -29,6 +29,12 @@ def metadata(path):
             import tomllib
             result = tomllib.loads(data)
         else:
+            if jsonc:
+                # Preserve quoted strings, including URLs and escaped quotes.
+                quoted = r'"(?:\\.|[^"\\])*"'
+                data = re.sub(quoted + r'|//[^\n]*|/\*.*?\*/',
+                              lambda m: m[0] if m[0].startswith('"') else " ", data, flags=re.S)
+                data = re.sub('(' + quoted + r')|,(?=\s*[\]}])', r'\1', data)
             result = json.loads(data)
         return result if isinstance(result, dict) else {}
     except (OSError, ValueError):
@@ -66,7 +72,8 @@ def inventory(home, member):
             return
         for name, cfg in obj.items():
             if isinstance(cfg, dict):
-                transport = "stdio" if cfg.get("command") else "http" if cfg.get("url") else "unknown"
+                remote = cfg.get("url") or (agent == "antigravity" and cfg.get("serverUrl"))
+                transport = "stdio" if cfg.get("command") else "http" if remote else "unknown"
                 spec = add("mcp", name, scope, package, version, transport=transport)
                 if (not spec or package or agent not in ("codex","zcode") or transport != "http"
                         or set(cfg) - {"type","url","enabled"} or cfg.get("type","http") != "http"
@@ -80,25 +87,39 @@ def inventory(home, member):
                 spec["digest"] = fingerprint(url)
                 files[spec["id"]] = (None, url.encode())
 
-    def scan_skills(folder, scope, package="", version=""):
-        if not folder.is_dir() or not usable(folder):
+    def skill(file, scope, package="", version="", *, builtin=False):
+        if not usable(file) or not file.is_file() or file.stat().st_size > 512000:
             return
-        for file in folder.glob("*/SKILL.md"):
-            if not usable(file) or not file.is_file() or file.stat().st_size > 512000:
-                continue
-            data = file.read_bytes()
-            item = add("skill", file.parent.name, scope, package, version, hashlib.sha256(data).hexdigest())
-            if not item or package or len(list(file.parent.iterdir())) != 1:
-                continue
-            try:
-                text = data.decode("utf-8-sig").replace("\r\n", "\n")
-            except UnicodeError:
-                continue
-            if (text.strip() and redact(text) == text.strip()
-                    and re.fullmatch(r"[\w-]{1,64}", item["name"])
-                    and not re.search(r"(?im)^\s*(hooks|scripts|allowed-tools|tools|permissions|mcp)\s*:", text)):
-                item["installable"] = True
-                files[item["id"]] = (file, data)
+        data = file.read_bytes()
+        name = file.parent.name
+        try:
+            text = data.decode("utf-8-sig").replace("\r\n", "\n")
+        except UnicodeError:
+            text = ""
+        if agent == "antigravity" and text.startswith("---\n"):
+            header = text.split("\n---", 1)[0]
+            declared = re.search(r'''(?m)^name:[ \t]*['"]?([\w.-]+)['"]?[ \t]*$''', header)
+            if declared and declared[1] != name:
+                scope += " · " + name
+                name = declared[1]
+        item = add("skill", name, scope, package, version, hashlib.sha256(data).hexdigest())
+        if not item or package or builtin or name != file.parent.name or len(list(file.parent.iterdir())) != 1:
+            return
+        if (text.strip() and redact(text) == text.strip()
+                and re.fullmatch(r"[\w-]{1,64}", name)
+                and not re.search(r"(?im)^\s*(hooks|scripts|allowed-tools|tools|permissions|mcp)\s*:", text)):
+            item["installable"] = True
+            files[item["id"]] = (file, data)
+
+    def scan_skills(folder, scope, package="", version=""):
+        if folder.is_dir() and usable(folder):
+            for file in folder.glob("*/SKILL.md"):
+                skill(file, scope, package, version)
+
+    if agent == "antigravity":
+        from . import antigravity_extensions
+        antigravity_extensions.scan(home, member, add, skill, servers)
+        return sorted(items.values(), key=lambda x: (x["kind"], x["name"], x["id"])), files
 
     for index, location in enumerate([home] + [Path(p) for p in member["roots"]]):
         scope = "用户" if index == 0 else f"项目 {index}"

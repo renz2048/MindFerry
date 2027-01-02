@@ -74,6 +74,9 @@ def build(home, db, group, projects, req, docs, *, live=False):
             row = dict(key=key, target=target, agent=member["agent"], item=doc["id"],
                        title=doc["title"], state="blocked", added=0, total=len(rounds))
             rows.append(row)
+            if member["agent"] == "antigravity":
+                row.update(reason="Antigravity 尚不支持原生历史写入，请改用材料交接")
+                continue
             if target not in projects:
                 row.update(state="offline", reason="目标离线或项目已变更")
                 continue

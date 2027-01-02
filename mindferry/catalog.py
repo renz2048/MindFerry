@@ -6,13 +6,14 @@ import sqlite3
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from . import devices, sidebar, sources, transcripts, transport
+from . import antigravity, devices, sidebar, sources, transcripts, transport
 from .bridge import redact
 from .native import dump
 from .sources import canonical, database, fingerprint
 from .transfer import INDEX, registered
 
-NAMES = {"codex": "Codex", "zcode": "ZCode", "dsh": "DSH", "workbuddy": "WorkBuddy"}
+NAMES = {"codex": "Codex", "zcode": "ZCode", "dsh": "DSH", "workbuddy": "WorkBuddy",
+         "antigravity": "Antigravity"}
 NATIVE = {"codex", "zcode"}
 ERRORS = (OSError, sqlite3.Error, KeyError, ValueError, TypeError, AttributeError, IndexError)
 
@@ -25,7 +26,8 @@ def project(home, agent, native, name, paths, scope, count):
     roots = [str(Path(sources.normal_path(p))) for p in paths if p]
     if not roots or not all(Path(p).is_absolute() for p in roots):
         raise ValueError("缺少有效的本机项目根")
-    identity = key(agent, canonical(home / ("." + agent)), native, [canonical(p) for p in roots])
+    profile = ".gemini" if agent == "antigravity" else "." + agent
+    identity = key(agent, canonical(home / profile), native, [canonical(p) for p in roots])
     return dict(id=identity, agent=agent, name=redact(name or Path(roots[0]).name),
                 roots=roots, scope=scope, count=count, readable=True)
 
@@ -141,10 +143,22 @@ def native_projects(home, agent):
             yield item, members[pid]
 
 
+def antigravity_projects(home):
+    definitions = list(antigravity.definitions(home))
+    paths = {pid: {canonical(p) for p in roots} for pid, _, roots in definitions}
+    members = defaultdict(list)
+    for pid, row in antigravity.summaries(home, paths):
+        members[pid].append(row)
+    for pid, title, roots in definitions:
+        rows = members[pid]
+        yield project(home, "antigravity", pid, title, roots, "本机 · " + pid[:8], len(rows)), rows
+
+
 def entries_for(home, agent):
     if agent in NATIVE:
         return native_projects(home, agent)
-    return {"dsh": dsh_projects, "workbuddy": workbuddy_projects}[agent](home)
+    return {"dsh": dsh_projects, "workbuddy": workbuddy_projects,
+            "antigravity": antigravity_projects}[agent](home)
 
 
 def wsl_sources(home, warnings):
@@ -304,6 +318,30 @@ def inspect(home, member, *, chats_only=False):
     if found is None:
         raise ValueError("来源已变化，请刷新")
     items, warnings, skipped = [], [], 0
+    if agent == "antigravity":
+        for row in found:
+            tid = row["id"]
+            try:
+                messages, omitted, gaps = antigravity.read(home, row)
+                notes = []
+                if omitted:
+                    notes.append(f"已跳过 {omitted} 组无明确答复或来源不明的输入")
+                if gaps:
+                    sample = ", ".join(map(str, gaps[:5]))
+                    notes.append(f"有 {len(gaps)} 个步骤仅见于轨迹库（{sample}），未补写，请核对摘录")
+                if messages:
+                    item = conversation(member["id"], tid, row["title"] or messages[0][1], messages)
+                    if notes:
+                        item.update(notice="；".join(notes), revision=key(item["revision"], omitted, gaps))
+                    items.append(item)
+                else:
+                    skipped += 1
+                warnings.extend(f"{tid[:8]} · {note}" for note in notes)
+            except (*ERRORS, RuntimeError):
+                skipped += 1
+        if skipped:
+            warnings.append(f"{skipped} 条会话尚未空闲、已归档或缺少可核对的完整问答，已跳过")
+        return dict(items=items, warnings=warnings)
     if agent not in NATIVE:
         for tid in found:
             try:

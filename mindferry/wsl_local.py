@@ -79,7 +79,7 @@ def destination(home, source, value):
         valid_component(part)
     src = Path(source["destination"])
     if (not path.name or home.is_relative_to(path) or path.is_relative_to(src) or src.is_relative_to(path)
-            or any(path.is_relative_to(home / p) for p in (".codex", ".mindferry", ".zcode", ".workbuddy", ".dsh"))):
+            or any(path.is_relative_to(home / p) for p in (".codex", ".mindferry", ".zcode", ".workbuddy", ".dsh", ".gemini"))):
         raise ValueError("请使用独立的本机项目目录，不能使用用户根目录、客户端数据目录或来源目录")
     if os.name == "nt":
         import ctypes

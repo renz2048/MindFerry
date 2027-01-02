@@ -21,6 +21,8 @@ def check_file(root, path):
 
 
 def directory(member):
+    if member["agent"] == "antigravity":
+        raise ValueError("Antigravity 仅支持接收交接文件")
     if len(member["roots"]) != 1 or member.get("wsl"):
         raise ValueError("仅支持本机单根项目写入")
     path = Path(member["roots"][0])
